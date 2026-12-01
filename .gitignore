@@ -7,6 +7,14 @@
 *.swo
 __pycache__/
 
+# agents
+/.agents/
+/.aisuite/
+/.claude/
+/.codex/
+/.opencode/
+/opencode.json
+
 
 # ext code
 vendor/
