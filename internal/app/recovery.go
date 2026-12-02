@@ -3,9 +3,18 @@ package app
 import (
 	"context"
 	"time"
+
+	"github.com/yandex/mysync/internal/mysql"
+	"github.com/yandex/mysync/internal/mysql/gtids"
 )
 
 const StuckWaitTime = time.Minute
+
+type recoveryNode interface {
+	Host() string
+	GetReplicaStatus() (mysql.ReplicaStatus, error)
+	IsReadOnly() (bool, bool, error)
+}
 
 // separated gorutine for resetuping local mysql
 func (app *App) recoveryChecker(ctx context.Context) {
@@ -68,16 +77,17 @@ func (app *App) checkRecovery() {
 	if err != nil {
 		app.logger.Error().Err(err).Msgf("recovery: host %s failed to get stuck processes", localNode.Host())
 	}
+	app.checkRecoveryStatus(localNode, sstatus, master, mgtids, oldMasterStuck)
+}
+
+func (app *App) checkRecoveryStatus(
+	localNode recoveryNode, sstatus mysql.ReplicaStatus, master string, mgtids gtids.GTIDSet, oldMasterStuck bool,
+) {
 	if oldMasterStuck {
 		app.logger.Error().Msgf("recovery: old master %s has stuck processes", localNode.Host())
 		app.t.SetIfZero(MasterStuckAt, localNode.Host(), time.Now())
 	} else {
 		app.t.Clean(MasterStuckAt, localNode.Host())
-	}
-
-	if sstatus == nil && !oldMasterStuck {
-		app.logger.Info().Msg("recovery: waiting for manager to turn us to a new master")
-		return
 	}
 
 	if oldMasterStuck && master != localNode.Host() {
@@ -94,22 +104,27 @@ func (app *App) checkRecovery() {
 		return
 	}
 
+	if sstatus == nil {
+		app.logger.Info().Msgf("recovery: host %s has no replica status, current master is %s; waiting for manager", localNode.Host(), master)
+		return
+	}
+
 	app.logger.Info().Msgf("recovery: master %s has GTIDs %s", master, mgtids)
 	app.logger.Info().Msgf("recovery: local node %s has GTIDs %s", localNode.Host(), sstatus.GetExecutedGtidSet())
 
 	if isSlavePermanentlyLost(sstatus, mgtids) {
 		rp, err := localNode.GetReplicaStatus()
-		if err == nil {
+		if err != nil {
+			app.logger.Error().Err(err).Msg("recovery: error getting replica status")
+		} else if rp != nil {
 			if rp.GetLastError() != "" {
 				app.logger.Error().Msgf("recovery: local node %s has error: %s", localNode.Host(), rp.GetLastError())
 			}
 			if rp.GetLastIOError() != "" {
 				app.logger.Error().Msgf("recovery: local node %s has IO error: %s", localNode.Host(), rp.GetLastIOError())
 			}
-		} else {
-			app.logger.Error().Err(err).Msg("recovery: error getting replica status")
 		}
-		app.logger.Error().Msgf("recovery: local node %s is NOT behind the master %s, need RESETUP", localNode.Host(), masterNode)
+		app.logger.Error().Msgf("recovery: local node %s is NOT behind the master %s, need RESETUP", localNode.Host(), master)
 		app.writeResetupFile()
 	} else {
 		readOnly, _, err := localNode.IsReadOnly()
