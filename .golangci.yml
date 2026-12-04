@@ -1,6 +1,6 @@
 version: "2"
 run:
-  go: "1.22"
+  go: "1.26.0"
   modules-download-mode: mod
 linters:
   default: none
