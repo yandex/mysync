@@ -1133,11 +1133,17 @@ func (tctx *testContext) stepBreakReplicationOnHostV2(host string) error {
 func (tctx *testContext) stepBreakReplicationOnHostInARepairableWay(host string) error {
 	// Kill Replication IO thread:
 	query := "SELECT id FROM information_schema.processlist WHERE state = 'Waiting for master to send event' OR state = 'Waiting for source to send event'"
-	queryReqult, err := tctx.queryMysql(host, query, struct{}{})
+	db, err := tctx.getMysqlConnection(host)
 	if err != nil {
 		return err
 	}
-	if _, err := tctx.queryMysql(host, fmt.Sprintf("KILL %d", queryReqult[0]["id"].(uint64)), struct{}{}); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), mysqlQueryTimeout)
+	defer cancel()
+	var threadID uint64
+	if err := db.GetContext(ctx, &threadID, query); err != nil {
+		return fmt.Errorf("failed to find replication IO thread on %s: %w", host, err)
+	}
+	if _, err := tctx.queryMysql(host, fmt.Sprintf("KILL %d", threadID), nil); err != nil {
 		return err
 	}
 	return nil
