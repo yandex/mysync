@@ -234,7 +234,7 @@ Scenario Outline: Restore ACK when a returning replica has <state>
     """
     And I run SQL on mysql host "mysql2"
     """
-    SET GLOBAL rpl_semi_sync_replica_enabled = OFF;
+    SET GLOBAL rpl_semi_sync_replica_enabled = OFF, sync_binlog = 1000, innodb_flush_log_at_trx_commit = 2;
     STOP REPLICA IO_THREAD;
     START REPLICA IO_THREAD
     """
@@ -279,6 +279,8 @@ Scenario Outline: Restore ACK when a returning replica has <state>
     ["mysql1", "mysql2"]
     """
     And mysql host "mysql1" should have variable "rpl_semi_sync_source_wait_for_replica_count" set to "1"
+    And mysql host "mysql2" should have variable "sync_binlog" set to "1"
+    And mysql host "mysql2" should have variable "innodb_flush_log_at_trx_commit" set to "1"
 
     Examples:
         | state                                  | enabled |

@@ -1,6 +1,8 @@
 package app
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -39,27 +41,35 @@ func (app *App) recoverSemiSyncReplica(clusterState map[string]*nodestate.NodeSt
 		// Restoring writes must not allow fewer ACKs than the failover quorum assumes.
 		return false, nil
 	}
-	var replica string
-	for _, host := range candidates {
-		if slices.Contains(storedActiveNodes, host) && (replica == "" ||
-			clusterState[host].SlaveState.GetCurrentBinlogPosition() > clusterState[replica].SlaveState.GetCurrentBinlogPosition()) {
-			replica = host
-		}
-	}
-	if replica == "" {
+	candidates = slices.DeleteFunc(candidates, func(host string) bool {
+		return !slices.Contains(storedActiveNodes, host)
+	})
+	if len(candidates) == 0 {
 		return false, nil
 	}
 
-	clients, err := app.cluster.Get(master).SemiSyncClients()
+	masterNode := app.cluster.Get(master)
+	clients, err := masterNode.SemiSyncClients()
 	if err != nil {
 		return false, fmt.Errorf("semi-sync recovery: failed to get clients on %s: %w", master, err)
 	}
 	if masterState.SemiSyncState.WaitSlaveCount-clients != 1 {
 		return false, nil
 	}
-	app.logger.Warn().Msgf("semi-sync recovery: reconnecting active replica %s to restore ACKs on %s", replica, master)
-	if err := app.enableSemiSyncOnSlave(replica, clusterState[replica], masterState); err != nil {
-		return false, fmt.Errorf("semi-sync recovery: failed to reconnect %s: %w", replica, err)
+	slices.SortStableFunc(candidates, func(left, right string) int {
+		return cmp.Compare(clusterState[right].SlaveState.GetCurrentBinlogPosition(), clusterState[left].SlaveState.GetCurrentBinlogPosition())
+	})
+	var recoveryErr error
+	for _, replica := range candidates {
+		app.logger.Warn().Msgf("semi-sync recovery: reconnecting active replica %s to restore ACKs on %s", replica, master)
+		if err := app.enableSemiSyncOnSlave(replica, clusterState[replica], masterState); err != nil {
+			recoveryErr = errors.Join(recoveryErr, fmt.Errorf("semi-sync recovery: failed to reconnect %s: %w", replica, err))
+			continue
+		}
+		if err := app.cluster.Get(replica).SetDefaultReplicationSettings(masterNode); err != nil {
+			app.logger.Error().Err(err).Msgf("semi-sync recovery: failed to restore replication settings on %s", replica)
+		}
+		return true, nil
 	}
-	return true, nil
+	return false, recoveryErr
 }
