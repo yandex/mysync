@@ -126,6 +126,8 @@ var DefaultQueries = map[string]string{
 								  )`,
 	querySemiSyncStatus: `SELECT @@rpl_semi_sync_master_enabled AS MasterEnabled,
 								 @@rpl_semi_sync_slave_enabled AS SlaveEnabled,
+								 (SELECT VARIABLE_VALUE = 'ON' FROM performance_schema.global_status
+								  WHERE VARIABLE_NAME = 'Rpl_semi_sync_slave_status') AS SlaveActive,
 								 @@rpl_semi_sync_master_wait_for_slave_count as WaitSlaveCount`,
 	querySemiSyncSetMaster:          `SET GLOBAL rpl_semi_sync_master_enabled = 1, rpl_semi_sync_slave_enabled = 0`,
 	querySemiSyncSetSlave:           `SET GLOBAL rpl_semi_sync_slave_enabled = 1, rpl_semi_sync_master_enabled = 0`,
@@ -134,6 +136,8 @@ var DefaultQueries = map[string]string{
 	querySetSemiSyncWaitSlaveCount:  `SET GLOBAL rpl_semi_sync_master_wait_for_slave_count = :wait_slave_count`,
 	querySemiSyncSourceReplicaStatus: `SELECT @@rpl_semi_sync_source_enabled AS SourceEnabled,
 										   @@rpl_semi_sync_replica_enabled AS ReplicaEnabled,
+										   (SELECT VARIABLE_VALUE = 'ON' FROM performance_schema.global_status
+										    WHERE VARIABLE_NAME = 'Rpl_semi_sync_replica_status') AS ReplicaActive,
 										   @@rpl_semi_sync_source_wait_for_replica_count as WaitReplicaCount`,
 	querySemiSyncSourceClients:        `SELECT VARIABLE_VALUE AS Clients FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Rpl_semi_sync_source_clients'`,
 	querySemiSyncSetSource:            `SET GLOBAL rpl_semi_sync_source_enabled = 1, rpl_semi_sync_replica_enabled = 0`,

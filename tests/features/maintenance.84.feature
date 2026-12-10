@@ -294,3 +294,149 @@ Feature: maintenance mode
       """
       off
       """
+
+Scenario Outline: Restore ACK when a returning replica has <state>
+    Given cluster environment is
+    """
+    MYSYNC_DISABLE_REPLICATION_ON_MAINT=false
+    """
+    And cluster is up and running
+    When I run command on host "mysql1"
+    """
+    mysync host add mysql3 --stream-from mysql2
+    """
+    Then command return code should be "0"
+    And mysql host "mysql3" should become replica of "mysql2" within "30" seconds
+    And mysql host "mysql3" should have variable "rpl_semi_sync_slave_enabled" set to "0" within "30" seconds
+    And zookeeper node "/test/active_nodes" should match json_exactly within "30" seconds
+    """
+    ["mysql1", "mysql2"]
+    """
+    When I run command on host "mysql1"
+    """
+    mysync maint on
+    """
+    Then command return code should be "0"
+    And mysql host "mysql1" should have variable "rpl_semi_sync_master_enabled" set to "1"
+    When I run SQL on mysql host "mysql1"
+    """
+    CREATE TABLE mysql.semisync_recovery (id INT PRIMARY KEY)
+    """
+    And I run SQL on mysql host "mysql2"
+    """
+    SET GLOBAL rpl_semi_sync_slave_enabled = OFF;
+    STOP REPLICA IO_THREAD;
+    START REPLICA IO_THREAD
+    """
+    Then mysql replication on host "mysql2" should run fine within "10" seconds
+    # Enabling the plugin without reconnecting IO models a failed STOP after a successful SET.
+    When I run SQL on mysql host "mysql2"
+    """
+    SET GLOBAL rpl_semi_sync_slave_enabled = <enabled>
+    """
+    And I run command on host "mysql1" until result match regexp "1\s*$" with timeout "30" seconds
+    """
+    mysql -uadmin -padmin_pwd -Nse "SELECT VARIABLE_VALUE = '0' FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Rpl_semi_sync_master_clients'" 2>/dev/null
+    """
+    And I run async command on host "mysql1"
+    """
+    mysql -uadmin -padmin_pwd -e "INSERT INTO mysql.semisync_recovery VALUES (1)" >/tmp/recovery-insert.log 2>&1
+    """
+    And I run command on host "mysql1" until result match regexp "1\s*$" with timeout "10" seconds
+    """
+    mysql -uadmin -padmin_pwd -Nse "SELECT COUNT(*) > 0 FROM information_schema.PROCESSLIST WHERE STATE LIKE 'Waiting for semi-sync ACK%'" 2>/dev/null
+    """
+    And I run command on host "mysql1"
+    """
+    mysync maint off --wait=0s
+    """
+    Then command return code should be "0"
+    And zookeeper node "/test/maintenance" should not exist within "45" seconds
+    And I run command on host "mysql1" until result match regexp "1\s*$" with timeout "30" seconds
+    """
+    mysql -uadmin -padmin_pwd -Nse "SELECT VARIABLE_VALUE = '1' FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Rpl_semi_sync_master_clients'" 2>/dev/null
+    """
+    And I run command on host "mysql1" until result match regexp "1\s*$" with timeout "30" seconds
+    """
+    mysql -uadmin -padmin_pwd -Nse "SELECT COUNT(*) FROM mysql.semisync_recovery WHERE id = 1" 2>/dev/null
+    """
+    And zookeeper node "/test/active_nodes" should match json_exactly
+    """
+    ["mysql1", "mysql2"]
+    """
+    And mysql host "mysql1" should have variable "rpl_semi_sync_master_wait_for_slave_count" set to "1"
+
+    Examples:
+        | state                                  | enabled |
+        | its semi-sync plugin disabled          | 0       |
+        | its plugin enabled without IO reconnect | 1       |
+
+Scenario Outline: ACK recovery skips <reason>
+    Given cluster environment is
+    """
+    MYSYNC_DISABLE_REPLICATION_ON_MAINT=false
+    MYSYNC_WAIT_FOR_SLAVE_COUNT=2
+    """
+    And cluster is up and running
+    Then zookeeper node "/test/active_nodes" should match json_exactly within "30" seconds
+    """
+    ["mysql1", "mysql2", "mysql3"]
+    """
+    When I run command on host "mysql1"
+    """
+    mysync maint on
+    """
+    Then command return code should be "0"
+    When I get zookeeper node "/test/manager"
+    And I save zookeeper query result as "manager"
+    And I run SQL on mysql host "mysql2"
+    """
+    SET GLOBAL rpl_semi_sync_slave_enabled = OFF;
+    STOP REPLICA IO_THREAD;
+    START REPLICA IO_THREAD
+    """
+    And I run SQL on mysql host "mysql3"
+    """
+    SET GLOBAL rpl_semi_sync_slave_enabled = <peer_enabled>;
+    STOP REPLICA IO_THREAD;
+    START REPLICA IO_THREAD
+    """
+    And I run SQL on mysql host "mysql1"
+    """
+    SET GLOBAL rpl_semi_sync_master_wait_for_slave_count = <wait_count>
+    """
+    And I set zookeeper node "/test/active_nodes" to
+    """
+    <members>
+    """
+    And I run command on host "mysql1" until result match regexp "1\s*$" with timeout "30" seconds
+    """
+    mysql -uadmin -padmin_pwd -Nse "SELECT VARIABLE_VALUE = '<clients>' FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Rpl_semi_sync_master_clients'" 2>/dev/null
+    """
+    And I run command on host "{{.manager.hostname}}"
+    """
+    : > /var/log/mysync.log
+    """
+    And I run command on host "mysql1"
+    """
+    mysync maint off --wait=0s
+    """
+    Then command return code should be "0"
+    And zookeeper node "/test/maintenance" should not exist within "30" seconds
+    And I run command on host "{{.manager.hostname}}" until return code is "0" with timeout "30" seconds
+    """
+    grep -q 'update active nodes: active nodes are:' /var/log/mysync.log
+    """
+    # The ordinary admission path can enable the replicas after checking their lag.
+    When I run command on host "{{.manager.hostname}}"
+    """
+    ! grep -q 'semi-sync recovery: reconnecting' /var/log/mysync.log
+    """
+    Then command return code should be "0"
+
+    Examples:
+        | reason                     | members                                | wait_count | peer_enabled | clients |
+        | already sufficient clients | ["mysql1","mysql2","mysql3"]           | 1          | 1            | 1       |
+        | an unpublished replica     | ["mysql1","mysql3"]                    | 2          | 1            | 1       |
+        | ACK count below quorum     | ["mysql1","mysql2","mysql3","mysql4"]  | 1          | 0            | 0       |
+        | two missing clients        | ["mysql1","mysql2","mysql3"]           | 2          | 0            | 0       |

@@ -234,7 +234,30 @@ func (ss *SlaveState) FromReplicaStatus(replStatus mysql.ReplicaStatus) {
 
 // SemiSyncState contains semi sync host settings
 type SemiSyncState struct {
-	MasterEnabled  bool `json:"master_enabled"`
-	SlaveEnabled   bool `json:"slave_enabled"`
-	WaitSlaveCount int  `json:"wait_slave_count"`
+	MasterEnabled  bool  `json:"master_enabled"`
+	SlaveEnabled   bool  `json:"slave_enabled"`
+	SlaveActive    *bool `json:"slave_active,omitempty"`
+	WaitSlaveCount int   `json:"wait_slave_count"`
+}
+
+// IsSemiSyncMasterEnabled reports whether the source semi-sync plugin is enabled.
+func (ns *NodeState) IsSemiSyncMasterEnabled() bool {
+	return ns != nil && ns.SemiSyncState != nil && ns.SemiSyncState.MasterEnabled
+}
+
+// IsSemiSyncSlaveEnabled reports whether the replica semi-sync plugin is enabled.
+func (ns *NodeState) IsSemiSyncSlaveEnabled() bool {
+	return ns != nil && ns.SemiSyncState != nil && ns.SemiSyncState.SlaveEnabled
+}
+
+// NeedsSemiSyncSlaveRecovery reports a disabled plugin or a known asynchronous connection.
+func (ns *NodeState) NeedsSemiSyncSlaveRecovery() bool {
+	if ns == nil || ns.SemiSyncState == nil {
+		return false
+	}
+	if !ns.IsSemiSyncSlaveEnabled() {
+		return true
+	}
+	active := ns.SemiSyncState.SlaveActive
+	return active != nil && !*active
 }
