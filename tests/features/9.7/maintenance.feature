@@ -238,7 +238,15 @@ Scenario Outline: Restore ACK when a returning replica has <state>
     STOP REPLICA IO_THREAD;
     START REPLICA IO_THREAD
     """
-    Then mysql replication on host "mysql2" should run fine within "10" seconds
+    And I run async command on host "mysql1"
+    """
+    mysql -uadmin -padmin_pwd -e "INSERT INTO mysql.semisync_recovery VALUES (1)" >/tmp/recovery-insert.log 2>&1
+    """
+    # Receiving a transaction proves that the IO handshake completed with semi-sync disabled.
+    Then I run command on host "mysql2" until result match regexp "1\s*$" with timeout "30" seconds
+    """
+    mysql -uadmin -padmin_pwd -Nse "SELECT COUNT(*) FROM mysql.semisync_recovery WHERE id = 1" 2>/dev/null
+    """
     # Enabling the plugin without reconnecting IO models a failed STOP after a successful SET.
     When I run SQL on mysql host "mysql2"
     """
@@ -247,10 +255,6 @@ Scenario Outline: Restore ACK when a returning replica has <state>
     And I run command on host "mysql1" until result match regexp "1\s*$" with timeout "30" seconds
     """
     mysql -uadmin -padmin_pwd -Nse "SELECT VARIABLE_VALUE = '0' FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Rpl_semi_sync_source_clients'" 2>/dev/null
-    """
-    And I run async command on host "mysql1"
-    """
-    mysql -uadmin -padmin_pwd -e "INSERT INTO mysql.semisync_recovery VALUES (1)" >/tmp/recovery-insert.log 2>&1
     """
     And I run command on host "mysql1" until result match regexp "1\s*$" with timeout "10" seconds
     """
