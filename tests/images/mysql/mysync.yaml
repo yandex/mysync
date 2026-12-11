@@ -10,6 +10,7 @@ failover_cooldown: ${MYSYNC_FAILOVER_COOLDOWN:-60m}
 failover_delay: ${MYSYNC_FAILOVER_DELAY:-0s}
 inactivation_delay: ${MYSYNC_INACTIVATION_DELAY:-5s}
 semi_sync: ${MYSYNC_SEMISYNC:-true}
+semi_sync_enable_lag: ${MYSYNC_SEMI_SYNC_ENABLE_LAG:-104857600}
 async: ${MYSYNC_ASYNC:-false}
 async_allowed_lag: ${ASYNC_ALLOWED_LAG:-0s}
 resetupfile: /tmp/mysync.resetup

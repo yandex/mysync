@@ -1025,9 +1025,12 @@ func (app *App) updateActiveNodes(clusterState, clusterStateDcs map[string]*node
 	}
 
 	recovered, err := app.recoverSemiSyncReplica(clusterState, activeNodes, master)
-	if err != nil || recovered {
+	if err != nil {
+		app.logger.Error().Err(err).Msg("update active nodes: failed to recover semi-sync replica")
+	}
+	if recovered {
 		// Re-read connection states before changing ACK requirements or membership.
-		return err
+		return nil
 	}
 
 	becomeActive, becomeInactive, becomeDataLag, err := app.calcActiveNodesChanges(clusterState, activeNodes, oldActiveNodes, master)

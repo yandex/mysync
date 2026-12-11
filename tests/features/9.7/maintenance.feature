@@ -291,35 +291,59 @@ Scenario Outline: ACK recovery skips <reason>
     Given cluster environment is
     """
     MYSYNC_DISABLE_REPLICATION_ON_MAINT=false
-    MYSYNC_WAIT_FOR_SLAVE_COUNT=2
+    MYSYNC_WAIT_FOR_SLAVE_COUNT=3
+    MYSYNC_SEMI_SYNC_ENABLE_LAG=32768
     """
     And cluster is up and running
-    Then zookeeper node "/test/active_nodes" should match json_exactly within "30" seconds
-    """
-    ["mysql1", "mysql2", "mysql3"]
-    """
     When I run command on host "mysql1"
     """
     mysync maint on
     """
     Then command return code should be "0"
-    When I get zookeeper node "/test/manager"
-    And I save zookeeper query result as "manager"
+    # Prepare a receiver lag without blocking writes on the source.
+    When I run SQL on mysql host "mysql1"
+    """
+    SET GLOBAL rpl_semi_sync_source_enabled = OFF;
+    CREATE TABLE mysql.semisync_lag (id INT PRIMARY KEY, payload LONGBLOB)
+    """
     And I run SQL on mysql host "mysql2"
     """
-    SET GLOBAL rpl_semi_sync_replica_enabled = OFF;
-    STOP REPLICA IO_THREAD;
-    START REPLICA IO_THREAD
-    """
-    And I run SQL on mysql host "mysql3"
-    """
-    SET GLOBAL rpl_semi_sync_replica_enabled = <peer_enabled>;
+    SET GLOBAL replica_net_timeout = 600, rpl_semi_sync_replica_enabled = OFF;
     STOP REPLICA IO_THREAD;
     START REPLICA IO_THREAD
     """
     And I run SQL on mysql host "mysql1"
     """
-    SET GLOBAL rpl_semi_sync_source_wait_for_replica_count = <wait_count>
+    INSERT INTO mysql.semisync_lag VALUES (0, 'handshake')
+    """
+    Then I run command on host "mysql2" until result match regexp "1\s*$" with timeout "30" seconds
+    """
+    mysql -uadmin -padmin_pwd -Nse "SELECT COUNT(*) FROM mysql.semisync_lag WHERE id = 0" 2>/dev/null
+    """
+    # Drop the test row's payload, keeping health queries and IO handshakes available.
+    When I run command on host "mysql2"
+    """
+    iptables -A INPUT -s mysql1 -p tcp --sport 3306 -m string --algo bm --string xxxxxxxxxxxxxxxx -j DROP
+    """
+    Then command return code should be "0"
+    When I run command on host "mysql1" with timeout "30" seconds
+    """
+    mysql -uadmin -padmin_pwd -e "INSERT INTO mysql.semisync_lag VALUES (1, REPEAT('x', 8 * 1024 * 1024))"
+    """
+    Then command return code should be "0"
+    And I run command on host "mysql3" until result match regexp "1\s*$" with timeout "30" seconds
+    """
+    mysql -uadmin -padmin_pwd -Nse "SELECT COUNT(*) FROM mysql.semisync_lag WHERE id = 1" 2>/dev/null
+    """
+    And mysql replication on host "mysql2" should run fine
+    When I run SQL on mysql host "mysql1"
+    """
+    SET GLOBAL rpl_semi_sync_source_enabled = ON, rpl_semi_sync_source_wait_for_replica_count = <wait_count>
+    """
+    And I run SQL on mysql host "mysql3"
+    """
+    STOP REPLICA IO_THREAD;
+    START REPLICA IO_THREAD
     """
     And I set zookeeper node "/test/active_nodes" to
     """
@@ -327,32 +351,43 @@ Scenario Outline: ACK recovery skips <reason>
     """
     And I run command on host "mysql1" until result match regexp "1\s*$" with timeout "30" seconds
     """
-    mysql -uadmin -padmin_pwd -Nse "SELECT VARIABLE_VALUE = '<clients>' FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Rpl_semi_sync_source_clients'" 2>/dev/null
-    """
-    And I run command on host "{{.manager.hostname}}"
-    """
-    : > /var/log/mysync.log
+    mysql -uadmin -padmin_pwd -Nse "SELECT VARIABLE_VALUE = '1' FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Rpl_semi_sync_source_clients'" 2>/dev/null
     """
     And I run command on host "mysql1"
     """
     mysync maint off --wait=0s
     """
     Then command return code should be "0"
+    # Observe several manager ticks, including the first pass after maintenance.
+    And mysql host "mysql2" should have variable "rpl_semi_sync_replica_enabled" set to "0" for "10" seconds
     And zookeeper node "/test/maintenance" should not exist within "30" seconds
-    And I run command on host "{{.manager.hostname}}" until return code is "0" with timeout "30" seconds
+    And mysql host "mysql1" should have variable "rpl_semi_sync_source_enabled" set to "1"
+    And mysql host "mysql1" should have variable "rpl_semi_sync_source_wait_for_replica_count" set to "1"
+    When I run SQL on mysql host "mysql2"
     """
-    grep -q 'update active nodes: active nodes are:' /var/log/mysync.log
+    SELECT COUNT(*) AS received FROM mysql.semisync_lag WHERE id = 1
     """
-    # The ordinary admission path can enable the replicas after checking their lag.
-    When I run command on host "{{.manager.hostname}}"
+    Then SQL result should match json
     """
-    ! grep -q 'semi-sync recovery: reconnecting' /var/log/mysync.log
+    [{"received": 0}]
+    """
+    # The ordinary path can enable the replica once it catches up.
+    When I run command on host "mysql2"
+    """
+    iptables -D INPUT -s mysql1 -p tcp --sport 3306 -m string --algo bm --string xxxxxxxxxxxxxxxx -j DROP
     """
     Then command return code should be "0"
+    And I run command on host "mysql2" until result match regexp "1\s*$" with timeout "30" seconds
+    """
+    mysql -uadmin -padmin_pwd -Nse "SELECT COUNT(*) FROM mysql.semisync_lag WHERE id = 1" 2>/dev/null
+    """
+    And mysql host "mysql2" should have variable "rpl_semi_sync_replica_enabled" set to "1" within "30" seconds
+    And mysql host "mysql1" should have variable "rpl_semi_sync_source_wait_for_replica_count" set to "1"
 
+    # Six published voters require three ACKs, so two ACKs are below quorum.
     Examples:
-        | reason                     | members                                | wait_count | peer_enabled | clients |
-        | already sufficient clients | ["mysql1","mysql2","mysql3"]           | 1          | 1            | 1       |
-        | an unpublished replica     | ["mysql1","mysql3"]                    | 2          | 1            | 1       |
-        | ACK count below quorum     | ["mysql1","mysql2","mysql3","mysql4"]  | 1          | 0            | 0       |
-        | two missing clients        | ["mysql1","mysql2","mysql3"]           | 2          | 0            | 0       |
+        | reason                     | members                                                 | wait_count |
+        | already sufficient clients | ["mysql1","mysql2","mysql3"]                           | 1          |
+        | an unpublished replica     | ["mysql1","mysql3"]                                    | 2          |
+        | ACK count below quorum     | ["mysql1","mysql2","mysql3","mysql4","mysql5","mysql6"] | 2          |
+        | two missing clients        | ["mysql1","mysql2","mysql3"]                           | 3          |
