@@ -398,7 +398,7 @@ Scenario Outline: ACK recovery skips <reason>
     """
     And I run SQL on mysql host "mysql2"
     """
-    SET GLOBAL replica_net_timeout = 600, rpl_semi_sync_slave_enabled = OFF;
+    SET GLOBAL slave_net_timeout = 600, rpl_semi_sync_slave_enabled = OFF;
     STOP SLAVE IO_THREAD;
     START SLAVE IO_THREAD
     """
