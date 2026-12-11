@@ -373,11 +373,104 @@ Scenario Outline: Restore ACK when a returning replica has <state>
     And mysql host "mysql2" should have variable "innodb_flush_log_at_trx_commit" set to "1"
 
     Examples:
-        | state                                  | enabled |
-        | its semi-sync plugin disabled          | 0       |
+        | state                                   | enabled |
+        | its semi-sync plugin disabled           | 0       |
         | its plugin enabled without IO reconnect | 1       |
 
-Scenario Outline: ACK recovery skips <reason>
+Scenario: Restore multiple published ACK clients
+    Given cluster environment is
+    """
+    MYSYNC_DISABLE_REPLICATION_ON_MAINT=false
+    """
+    And cluster is up and running
+    When I run command on host "mysql1"
+    """
+    mysync maint on
+    """
+    Then command return code should be "0"
+    When I run SQL on mysql host "mysql1"
+    """
+    CREATE TABLE mysql.semisync_recovery (id INT PRIMARY KEY)
+    """
+    And I run SQL on mysql host "mysql2"
+    """
+    SET GLOBAL rpl_semi_sync_master_enabled = OFF, rpl_semi_sync_slave_enabled = OFF, sync_binlog = 1000, innodb_flush_log_at_trx_commit = 2;
+    STOP SLAVE IO_THREAD;
+    START SLAVE IO_THREAD
+    """
+    And I run SQL on mysql host "mysql3"
+    """
+    SET GLOBAL rpl_semi_sync_master_enabled = OFF, rpl_semi_sync_slave_enabled = OFF, sync_binlog = 1000, innodb_flush_log_at_trx_commit = 2;
+    STOP SLAVE IO_THREAD;
+    START SLAVE IO_THREAD
+    """
+    And I run async command on host "mysql1"
+    """
+    mysql -uadmin -padmin_pwd -e "INSERT INTO mysql.semisync_recovery VALUES (1)" >/tmp/recovery-insert.log 2>&1
+    """
+    Then I run command on host "mysql2" until result match regexp "1\s*$" with timeout "30" seconds
+    """
+    mysql -uadmin -padmin_pwd -Nse "SELECT COUNT(*) FROM mysql.semisync_recovery WHERE id = 1" 2>/dev/null
+    """
+    And I run command on host "mysql3" until result match regexp "1\s*$" with timeout "30" seconds
+    """
+    mysql -uadmin -padmin_pwd -Nse "SELECT COUNT(*) FROM mysql.semisync_recovery WHERE id = 1" 2>/dev/null
+    """
+    # Both plugins are enabled without reconnecting their asynchronous IO sessions.
+    When I run SQL on mysql host "mysql2"
+    """
+    SET GLOBAL rpl_semi_sync_slave_enabled = ON
+    """
+    And I run SQL on mysql host "mysql3"
+    """
+    SET GLOBAL rpl_semi_sync_slave_enabled = ON
+    """
+    Then zookeeper node "/test/health/mysql2" should match json within "15" seconds
+    """
+    {"semi_sync_state": {"slave_enabled": true}}
+    """
+    And zookeeper node "/test/health/mysql3" should match json within "15" seconds
+    """
+    {"semi_sync_state": {"slave_enabled": true}}
+    """
+    When I run SQL on mysql host "mysql1"
+    """
+    SET GLOBAL rpl_semi_sync_master_wait_for_slave_count = 2
+    """
+    And I run command on host "mysql1" until result match regexp "1\s*$" with timeout "30" seconds
+    """
+    mysql -uadmin -padmin_pwd -Nse "SELECT VARIABLE_VALUE = '0' FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Rpl_semi_sync_master_clients'" 2>/dev/null
+    """
+    And I run command on host "mysql1" until result match regexp "1\s*$" with timeout "10" seconds
+    """
+    mysql -uadmin -padmin_pwd -Nse "SELECT COUNT(*) > 0 FROM information_schema.PROCESSLIST WHERE STATE LIKE 'Waiting for semi-sync ACK%'" 2>/dev/null
+    """
+    And I run command on host "mysql1"
+    """
+    mysync maint off --wait=0s
+    """
+    Then command return code should be "0"
+    And zookeeper node "/test/maintenance" should not exist within "45" seconds
+    And I run command on host "mysql1" until result match regexp "1\s*$" with timeout "30" seconds
+    """
+    mysql -uadmin -padmin_pwd -Nse "SELECT VARIABLE_VALUE = '2' FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Rpl_semi_sync_master_clients'" 2>/dev/null
+    """
+    And I run command on host "mysql1" until result match regexp "1\s*$" with timeout "30" seconds
+    """
+    mysql -uadmin -padmin_pwd -Nse "SELECT COUNT(*) FROM mysql.semisync_recovery WHERE id = 1" 2>/dev/null
+    """
+    And zookeeper node "/test/active_nodes" should match json_exactly
+    """
+    ["mysql1", "mysql2", "mysql3"]
+    """
+    And mysql host "mysql2" should have variable "rpl_semi_sync_slave_enabled" set to "1"
+    And mysql host "mysql3" should have variable "rpl_semi_sync_slave_enabled" set to "1"
+    And mysql host "mysql2" should have variable "sync_binlog" set to "1"
+    And mysql host "mysql3" should have variable "sync_binlog" set to "1"
+    And mysql host "mysql2" should have variable "innodb_flush_log_at_trx_commit" set to "1"
+    And mysql host "mysql3" should have variable "innodb_flush_log_at_trx_commit" set to "1"
+
+Scenario Outline: ACK recovery handles <reason>
     Given cluster environment is
     """
     MYSYNC_DISABLE_REPLICATION_ON_MAINT=false
@@ -443,13 +536,23 @@ Scenario Outline: ACK recovery skips <reason>
     """
     mysql -uadmin -padmin_pwd -Nse "SELECT VARIABLE_VALUE = '1' FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Rpl_semi_sync_master_clients'" 2>/dev/null
     """
-    And I run command on host "mysql1"
+    # Verify that the payload filter created the receiver lag before testing recovery.
+    And I run SQL on mysql host "mysql2"
+    """
+    SELECT COUNT(*) AS received FROM mysql.semisync_lag WHERE id = 1
+    """
+    Then SQL result should match json
+    """
+    [{"received": 0}]
+    """
+    When I run command on host "mysql1"
     """
     mysync maint off --wait=0s
     """
     Then command return code should be "0"
-    # Observe several manager ticks, including the first pass after maintenance.
-    And mysql host "mysql2" should have variable "rpl_semi_sync_slave_enabled" set to "0" for "10" seconds
+    # A lagging published replica can restore missing ACKs; other cases use ordinary activation.
+    And mysql host "mysql2" should have variable "rpl_semi_sync_slave_enabled" set to "<enabled>" within "30" seconds
+    And mysql host "mysql2" should have variable "rpl_semi_sync_slave_enabled" set to "<enabled>" for "10" seconds
     And zookeeper node "/test/maintenance" should not exist within "30" seconds
     And mysql host "mysql1" should have variable "rpl_semi_sync_master_enabled" set to "1"
     And mysql host "mysql1" should have variable "rpl_semi_sync_master_wait_for_slave_count" set to "1"
@@ -461,7 +564,7 @@ Scenario Outline: ACK recovery skips <reason>
     """
     [{"received": 0}]
     """
-    # The ordinary path can enable the replica once it catches up.
+    # Removing the filter lets the replica catch up in both paths.
     When I run command on host "mysql2"
     """
     iptables -D INPUT -s mysql1 -p tcp --sport 3306 -m string --algo bm --string xxxxxxxxxxxxxxxx -j DROP
@@ -476,8 +579,9 @@ Scenario Outline: ACK recovery skips <reason>
 
     # Six published voters require three ACKs, so two ACKs are below quorum.
     Examples:
-        | reason                     | members                                                 | wait_count |
-        | already sufficient clients | ["mysql1","mysql2","mysql3"]                           | 1          |
-        | an unpublished replica     | ["mysql1","mysql3"]                                    | 2          |
-        | ACK count below quorum     | ["mysql1","mysql2","mysql3","mysql4","mysql5","mysql6"] | 2          |
-        | two missing clients        | ["mysql1","mysql2","mysql3"]                           | 3          |
+        | reason                                | members                                                 | wait_count | enabled |
+        | already sufficient clients            | ["mysql1","mysql2","mysql3"]                            | 1          | 0       |
+        | an unpublished replica                | ["mysql1","mysql3"]                                     | 2          | 0       |
+        | ACK count below quorum                | ["mysql1","mysql2","mysql3","mysql4","mysql5","mysql6"] | 2          | 0       |
+        | one missing client with receiver lag  | ["mysql1","mysql2","mysql3"]                            | 2          | 1       |
+        | two missing clients with receiver lag | ["mysql1","mysql2","mysql3"]                            | 3          | 1       |

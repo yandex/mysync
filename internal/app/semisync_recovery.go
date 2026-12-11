@@ -1,7 +1,6 @@
 package app
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -9,9 +8,9 @@ import (
 	nodestate "github.com/yandex/mysync/internal/app/node_state"
 )
 
-// Restore one missing ACK client without changing the source's ACK requirement
-// or admitting new voters. SHOW BINARY LOGS can block until that client returns.
-func (app *App) recoverSemiSyncReplica(clusterState map[string]*nodestate.NodeState, activeNodes []string, master string) (bool, error) {
+// Restore missing ACK clients without changing the source's ACK requirement
+// or admitting new voters. SHOW BINARY LOGS can block until those clients return.
+func (app *App) recoverSemiSyncReplicas(clusterState map[string]*nodestate.NodeState, activeNodes []string, master string) (bool, error) {
 	masterState := clusterState[master]
 	if !masterState.IsSemiSyncMasterEnabled() {
 		return false, nil
@@ -30,8 +29,7 @@ func (app *App) recoverSemiSyncReplica(clusterState map[string]*nodestate.NodeSt
 		return false, nil
 	}
 
-	// Read the published membership: leaveMaintenance calculates activeNodes
-	// with an empty oldActiveNodes. An ACK client must already be a published voter.
+	// activeNodes can include new replicas; only restore published voters.
 	storedActiveNodes, err := app.GetActiveNodes()
 	if err != nil {
 		return false, err
@@ -53,12 +51,11 @@ func (app *App) recoverSemiSyncReplica(clusterState map[string]*nodestate.NodeSt
 	if err != nil {
 		return false, fmt.Errorf("semi-sync recovery: failed to get clients on %s: %w", master, err)
 	}
-	if masterState.SemiSyncState.WaitSlaveCount-clients != 1 {
+	if clients >= masterState.SemiSyncState.WaitSlaveCount {
 		return false, nil
 	}
-	slices.SortStableFunc(candidates, func(left, right string) int {
-		return cmp.Compare(clusterState[right].SlaveState.GetCurrentBinlogPosition(), clusterState[left].SlaveState.GetCurrentBinlogPosition())
-	})
+	app.logger.Info().Msgf("semi-sync recovery: restoring semi-sync on returning replicas: %v", candidates)
+	recovered := false
 	var recoveryErr error
 	for _, replica := range candidates {
 		app.logger.Warn().Msgf("semi-sync recovery: reconnecting active replica %s to restore ACKs on %s", replica, master)
@@ -66,10 +63,10 @@ func (app *App) recoverSemiSyncReplica(clusterState map[string]*nodestate.NodeSt
 			recoveryErr = errors.Join(recoveryErr, fmt.Errorf("semi-sync recovery: failed to reconnect %s: %w", replica, err))
 			continue
 		}
+		recovered = true
 		if err := app.cluster.Get(replica).SetDefaultReplicationSettings(masterNode); err != nil {
-			app.logger.Error().Err(err).Msgf("semi-sync recovery: failed to restore replication settings on %s", replica)
+			recoveryErr = errors.Join(recoveryErr, fmt.Errorf("semi-sync recovery: failed to restore replication settings on %s: %w", replica, err))
 		}
-		return true, nil
 	}
-	return false, recoveryErr
+	return recovered, recoveryErr
 }
