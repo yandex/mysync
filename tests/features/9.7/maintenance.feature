@@ -306,10 +306,12 @@ Scenario Outline: ACK recovery skips <reason>
     SET GLOBAL rpl_semi_sync_source_enabled = OFF;
     CREATE TABLE mysql.semisync_lag (id INT PRIMARY KEY, payload LONGBLOB)
     """
+    # MySQL 9.7 enables TLS by default; the payload filter needs an unencrypted connection.
     And I run SQL on mysql host "mysql2"
     """
     SET GLOBAL replica_net_timeout = 600, rpl_semi_sync_replica_enabled = OFF;
     STOP REPLICA IO_THREAD;
+    CHANGE REPLICATION SOURCE TO SOURCE_SSL = 0;
     START REPLICA IO_THREAD
     """
     And I run SQL on mysql host "mysql1"
@@ -353,7 +355,16 @@ Scenario Outline: ACK recovery skips <reason>
     """
     mysql -uadmin -padmin_pwd -Nse "SELECT VARIABLE_VALUE = '1' FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Rpl_semi_sync_source_clients'" 2>/dev/null
     """
-    And I run command on host "mysql1"
+    # Verify that the payload filter created the receiver lag before testing recovery.
+    And I run SQL on mysql host "mysql2"
+    """
+    SELECT COUNT(*) AS received FROM mysql.semisync_lag WHERE id = 1
+    """
+    Then SQL result should match json
+    """
+    [{"received": 0}]
+    """
+    When I run command on host "mysql1"
     """
     mysync maint off --wait=0s
     """
