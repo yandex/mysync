@@ -111,22 +111,40 @@ func TestGetSemiSync(t *testing.T) {
 }
 
 func TestSemiSyncStatusImplementations(t *testing.T) {
+	active, inactive := true, false
 	testCases := []struct {
 		name           string
 		status         SemiSyncStatus
 		masterEnabled  bool
 		slaveEnabled   bool
+		slaveActive    *bool
 		waitSlaveCount int
 	}{
 		{name: "disabled", status: new(SemiSyncDisabledStatusStruct)},
+		{
+			name: "enabled without registered connection",
+			status: &SemiSyncMasterSlaveStatusStruct{
+				SlaveEnabledValue: 1,
+				SlaveActiveValue:  &inactive,
+			},
+			slaveEnabled: true,
+			slaveActive:  &inactive,
+		},
+		{
+			name:         "connection status unavailable",
+			status:       &SemiSyncMasterSlaveStatusStruct{SlaveEnabledValue: 1},
+			slaveEnabled: true,
+		},
 		{
 			name: "master-slave",
 			status: &SemiSyncMasterSlaveStatusStruct{
 				MasterEnabledValue:  1,
 				SlaveEnabledValue:   0,
+				SlaveActiveValue:    &inactive,
 				WaitSlaveCountValue: 2,
 			},
 			masterEnabled:  true,
+			slaveActive:    &inactive,
 			waitSlaveCount: 2,
 		},
 		{
@@ -134,9 +152,11 @@ func TestSemiSyncStatusImplementations(t *testing.T) {
 			status: &SemiSyncSourceReplicaStatusStruct{
 				SourceEnabledValue:  0,
 				ReplicaEnabledValue: 1,
+				ReplicaActiveValue:  &active,
 				WaitReplicaCount:    3,
 			},
 			slaveEnabled:   true,
+			slaveActive:    &active,
 			waitSlaveCount: 3,
 		},
 	}
@@ -145,6 +165,7 @@ func TestSemiSyncStatusImplementations(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			require.Equal(t, testCase.masterEnabled, testCase.status.MasterEnabled())
 			require.Equal(t, testCase.slaveEnabled, testCase.status.SlaveEnabled())
+			require.Equal(t, testCase.slaveActive, testCase.status.SlaveActive())
 			require.Equal(t, testCase.waitSlaveCount, testCase.status.GetWaitSlaveCount())
 		})
 	}

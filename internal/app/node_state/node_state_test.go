@@ -7,6 +7,41 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestNeedsSemiSyncSlaveRecovery(t *testing.T) {
+	active, inactive := true, false
+	testCases := []struct {
+		name  string
+		state *NodeState
+		want  bool
+	}{
+		{name: "node unavailable"},
+		{name: "semi-sync state unavailable", state: &NodeState{}},
+		{
+			name:  "plugin disabled",
+			state: &NodeState{SemiSyncState: &SemiSyncState{}},
+			want:  true,
+		},
+		{
+			name:  "enabled with unknown connection status",
+			state: &NodeState{SemiSyncState: &SemiSyncState{SlaveEnabled: true}},
+		},
+		{
+			name:  "enabled but connection still asynchronous",
+			state: &NodeState{SemiSyncState: &SemiSyncState{SlaveEnabled: true, SlaveActive: &inactive}},
+			want:  true,
+		},
+		{
+			name:  "registered semi-sync connection",
+			state: &NodeState{SemiSyncState: &SemiSyncState{SlaveEnabled: true, SlaveActive: &active}},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, tc.state.NeedsSemiSyncSlaveRecovery())
+		})
+	}
+}
+
 func TestStringerWorksOnNodeState(t *testing.T) {
 	ns := &NodeState{}
 	nsStr := fmt.Sprintf("%v", ns)

@@ -122,6 +122,8 @@ type ReplicaStatus interface {
 type SemiSyncStatus interface {
 	MasterEnabled() bool
 	SlaveEnabled() bool
+	// SlaveActive returns nil when the connection status is unavailable.
+	SlaveActive() *bool
 	GetWaitSlaveCount() int
 }
 
@@ -143,16 +145,18 @@ type SemiSyncDisabledStatusStruct struct{}
 
 // SemiSyncMasterSlaveStatusStruct contains master/slave semi-sync settings.
 type SemiSyncMasterSlaveStatusStruct struct {
-	MasterEnabledValue  int `db:"MasterEnabled"`
-	SlaveEnabledValue   int `db:"SlaveEnabled"`
-	WaitSlaveCountValue int `db:"WaitSlaveCount"`
+	MasterEnabledValue  int   `db:"MasterEnabled"`
+	SlaveEnabledValue   int   `db:"SlaveEnabled"`
+	SlaveActiveValue    *bool `db:"SlaveActive"`
+	WaitSlaveCountValue int   `db:"WaitSlaveCount"`
 }
 
 // SemiSyncSourceReplicaStatusStruct contains source/replica semi-sync settings.
 type SemiSyncSourceReplicaStatusStruct struct {
-	SourceEnabledValue  int `db:"SourceEnabled"`
-	ReplicaEnabledValue int `db:"ReplicaEnabled"`
-	WaitReplicaCount    int `db:"WaitReplicaCount"`
+	SourceEnabledValue  int   `db:"SourceEnabled"`
+	ReplicaEnabledValue int   `db:"ReplicaEnabled"`
+	ReplicaActiveValue  *bool `db:"ReplicaActive"`
+	WaitReplicaCount    int   `db:"WaitReplicaCount"`
 }
 
 func (ss *SemiSyncDisabledStatusStruct) MasterEnabled() bool {
@@ -161,6 +165,10 @@ func (ss *SemiSyncDisabledStatusStruct) MasterEnabled() bool {
 
 func (ss *SemiSyncDisabledStatusStruct) SlaveEnabled() bool {
 	return false
+}
+
+func (ss *SemiSyncDisabledStatusStruct) SlaveActive() *bool {
+	return nil
 }
 
 func (ss *SemiSyncDisabledStatusStruct) GetWaitSlaveCount() int {
@@ -173,6 +181,10 @@ func (ss *SemiSyncMasterSlaveStatusStruct) MasterEnabled() bool {
 
 func (ss *SemiSyncMasterSlaveStatusStruct) SlaveEnabled() bool {
 	return ss.SlaveEnabledValue > 0
+}
+
+func (ss *SemiSyncMasterSlaveStatusStruct) SlaveActive() *bool {
+	return ss.SlaveActiveValue
 }
 
 func (ss *SemiSyncMasterSlaveStatusStruct) GetWaitSlaveCount() int {
@@ -209,6 +221,10 @@ func (ss *SemiSyncSourceReplicaStatusStruct) MasterEnabled() bool {
 
 func (ss *SemiSyncSourceReplicaStatusStruct) SlaveEnabled() bool {
 	return ss.ReplicaEnabledValue > 0
+}
+
+func (ss *SemiSyncSourceReplicaStatusStruct) SlaveActive() *bool {
+	return ss.ReplicaActiveValue
 }
 
 func (ss *SemiSyncSourceReplicaStatusStruct) GetWaitSlaveCount() int {

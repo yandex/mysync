@@ -1353,6 +1353,15 @@ func (tctx *testContext) stepMysqlHostShouldHaveVariableSetWithin(host string, n
 	return err
 }
 
+func (tctx *testContext) stepMysqlHostShouldHaveVariableSetFor(host, name, value string, duration int) error {
+	var err error
+	testutil.Consistently(func() bool {
+		err = tctx.stepMysqlHostShouldHaveVariableSet(host, name, value)
+		return err == nil
+	}, time.Duration(duration)*time.Second, 100*time.Millisecond)
+	return err
+}
+
 func TestSQLValueString(t *testing.T) {
 	testCases := []struct {
 		name      string
@@ -1903,6 +1912,7 @@ func InitializeScenario(s *godog.ScenarioContext) {
 	s.Step(`^(\d+) mysql replicas should be online within "(\d+)" seconds$`, tctx.stepMysqlOnlineReplicaCountShouldBeWithin)
 	s.Step(`^mysql host "([^"]*)" should have variable "([^"]*)" set to "([^"]*)"$`, tctx.stepMysqlHostShouldHaveVariableSet)
 	s.Step(`^mysql host "([^"]*)" should have variable "([^"]*)" set to "([^"]*)" within "(\d+)" seconds$`, tctx.stepMysqlHostShouldHaveVariableSetWithin)
+	s.Step(`^mysql host "([^"]*)" should have variable "([^"]*)" set to "([^"]*)" for "(\d+)" seconds$`, tctx.stepMysqlHostShouldHaveVariableSetFor)
 	s.Step(`^mysql host "([^"]*)" should have event "([^"]*)" in status "([^"]*)"$`, tctx.stepMysqlHostShouldHaveEventInStatus)
 	s.Step(`^mysql host "([^"]*)" should have event "([^"]*)" in status "([^"]*)" within "(\d+)" seconds$`, tctx.stepMysqlHostShouldHaveEventInStatusWithin)
 	s.Step(`^mysql host "([^"]*)" should have event "([^"]*)" of definer "([^"]*)"$`, tctx.stepMysqlHostShouldHaveEventDefiner)
