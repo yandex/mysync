@@ -905,6 +905,9 @@ func (app *App) calcActiveNodes(clusterState, clusterStateDcs map[string]*nodest
 			continue
 		}
 		sgtids := gtids.ParseGtidSet(sstatus.ExecutedGtidSet)
+		// TODO: Removing the last HA replica disables semi-sync on the source,
+		// letting pending commits finish without an ACK. If recovery times out,
+		// check whether the replica is still Connecting before removing it.
 		if sstatus.ReplicationState != mysql.ReplicationRunning || gtids.IsSplitBrained(sgtids, mgtids, muuid) {
 			app.logger.Error().Msgf("calc active nodes: %s is not replicating or splitbrained, deleting from active...", host)
 			continue
@@ -925,7 +928,7 @@ func (app *App) calcActiveNodesChanges(clusterState map[string]*nodestate.NodeSt
 		if host == master {
 			continue
 		}
-		if state.SemiSyncState != nil && state.SemiSyncState.SlaveEnabled {
+		if state.IsSemiSyncSlaveEnabled() {
 			syncReplicas = append(syncReplicas, host)
 		}
 		if !state.PingOk || state.SlaveState == nil {
@@ -1024,13 +1027,22 @@ func (app *App) updateActiveNodes(clusterState, clusterStateDcs map[string]*node
 		return nil
 	}
 
+	recovered, err := app.recoverSemiSyncReplicas(clusterState, activeNodes, master)
+	if err != nil {
+		app.logger.Error().Err(err).Msg("update active nodes: failed to recover semi-sync replicas")
+	}
+	if recovered {
+		// Re-read connection states before changing ACK requirements or membership.
+		return nil
+	}
+
 	becomeActive, becomeInactive, becomeDataLag, err := app.calcActiveNodesChanges(clusterState, activeNodes, oldActiveNodes, master)
 	if err != nil {
 		app.logger.Error().Err(err).Msg("update active nodes: failed to calc active nodes changes")
 		return err
 	}
 	oldWaitSlaveCount := 0
-	if masterState.SemiSyncState != nil && masterState.SemiSyncState.MasterEnabled {
+	if masterState.IsSemiSyncMasterEnabled() {
 		oldWaitSlaveCount = masterState.SemiSyncState.WaitSlaveCount
 	}
 	// data lagging replicas should not affect WaitSlaveCount
@@ -1279,7 +1291,7 @@ func (app *App) waitForSemiSyncClients(masterNode *mysql.Node, expectedCount int
 }
 
 func (app *App) disableSemiSyncIfNonNeeded(node *mysql.Node, state *nodestate.NodeState) {
-	if state.SemiSyncState != nil && (state.SemiSyncState.MasterEnabled || state.SemiSyncState.SlaveEnabled) {
+	if state.IsSemiSyncMasterEnabled() || state.IsSemiSyncSlaveEnabled() {
 		host := node.Host()
 		app.logger.Warn().Msgf("update_active_nodes: semi_sync is enabled on host %s, but disabled in mysync config. turning it off..", host)
 		err := node.SemiSyncDisable()
@@ -1939,7 +1951,7 @@ func (app *App) repairReadOnlyOnMaster(masterNode *mysql.Node, masterState *node
 				mayWrite = false
 			}
 		} else {
-			if app.config.SemiSync && node.SemiSyncState != nil && node.SemiSyncState.SlaveEnabled &&
+			if app.config.SemiSync && node.IsSemiSyncSlaveEnabled() &&
 				node.SlaveState != nil && node.SlaveState.ReplicationState == mysql.ReplicationRunning {
 				replicasRunning += 1
 				if node.DiskState.Usage() >= app.config.CriticalDiskUsage {
@@ -2409,6 +2421,7 @@ func (app *App) getNodeState(host string) *nodestate.NodeState {
 		nodeState.SemiSyncState = new(nodestate.SemiSyncState)
 		nodeState.SemiSyncState.MasterEnabled = semiSyncStatus.MasterEnabled()
 		nodeState.SemiSyncState.SlaveEnabled = semiSyncStatus.SlaveEnabled()
+		nodeState.SemiSyncState.SlaveActive = semiSyncStatus.SlaveActive()
 		nodeState.SemiSyncState.WaitSlaveCount = semiSyncStatus.GetWaitSlaveCount()
 		return nil
 	}()

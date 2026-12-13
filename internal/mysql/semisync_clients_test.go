@@ -106,13 +106,13 @@ func (c *semiSyncClientsTestConn) QueryContext(_ context.Context, query string, 
 	switch query {
 	case DefaultQueries[querySemiSyncStatus]:
 		return &semiSyncClientsTestRows{
-			columns: []string{"MasterEnabled", "SlaveEnabled", "WaitSlaveCount"},
-			values:  [][]driver.Value{{1, 0, 1}},
+			columns: []string{"MasterEnabled", "SlaveEnabled", "SlaveActive", "WaitSlaveCount"},
+			values:  [][]driver.Value{{1, 0, false, 1}},
 		}, nil
 	case DefaultQueries[querySemiSyncSourceReplicaStatus]:
 		return &semiSyncClientsTestRows{
-			columns: []string{"SourceEnabled", "ReplicaEnabled", "WaitReplicaCount"},
-			values:  [][]driver.Value{{1, 0, 2}},
+			columns: []string{"SourceEnabled", "ReplicaEnabled", "ReplicaActive", "WaitReplicaCount"},
+			values:  [][]driver.Value{{1, 0, false, 2}},
 		}, nil
 	case DefaultQueries[querySemiSyncMasterClients]:
 		rows := &semiSyncClientsTestRows{columns: []string{"Clients"}}
@@ -202,6 +202,8 @@ func TestSemiSyncStatusScansMasterSlaveImplementation(t *testing.T) {
 	require.IsType(t, new(SemiSyncMasterSlaveStatusStruct), status)
 	require.True(t, status.MasterEnabled())
 	require.False(t, status.SlaveEnabled())
+	require.NotNil(t, status.SlaveActive())
+	require.False(t, *status.SlaveActive())
 	require.Equal(t, 1, status.GetWaitSlaveCount())
 	require.Equal(t, []string{DefaultQueries[querySemiSyncStatus]}, connector.queries)
 }
@@ -222,6 +224,8 @@ func TestSemiSyncStatusRedetectsSourceReplicaImplementation(t *testing.T) {
 	require.IsType(t, new(SemiSyncSourceReplicaStatusStruct), status)
 	require.True(t, status.MasterEnabled())
 	require.False(t, status.SlaveEnabled())
+	require.NotNil(t, status.SlaveActive())
+	require.False(t, *status.SlaveActive())
 	require.Equal(t, 2, status.GetWaitSlaveCount())
 	require.NotNil(t, node.semiSyncDialectCache)
 	require.Equal(t, semiSyncDialectSourceReplica, *node.semiSyncDialectCache)
