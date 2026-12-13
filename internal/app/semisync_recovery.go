@@ -68,5 +68,12 @@ func (app *App) recoverSemiSyncReplicas(clusterState map[string]*nodestate.NodeS
 			recoveryErr = errors.Join(recoveryErr, fmt.Errorf("semi-sync recovery: failed to restore replication settings on %s: %w", replica, err))
 		}
 	}
+	if recovered {
+		// START IO_THREAD can return before the replica registers as an ACK client.
+		expectedClients := min(masterState.SemiSyncState.WaitSlaveCount, clients+len(candidates))
+		if err := app.waitForSemiSyncClients(masterNode, expectedClients, app.config.SemiSyncClientsWaitTimeout); err != nil {
+			recoveryErr = errors.Join(recoveryErr, fmt.Errorf("semi-sync recovery: %w", err))
+		}
+	}
 	return recovered, recoveryErr
 }

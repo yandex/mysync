@@ -905,6 +905,9 @@ func (app *App) calcActiveNodes(clusterState, clusterStateDcs map[string]*nodest
 			continue
 		}
 		sgtids := gtids.ParseGtidSet(sstatus.ExecutedGtidSet)
+		// TODO: Removing the last HA replica disables semi-sync on the source,
+		// letting pending commits finish without an ACK. If recovery times out,
+		// check whether the replica is still Connecting before removing it.
 		if sstatus.ReplicationState != mysql.ReplicationRunning || gtids.IsSplitBrained(sgtids, mgtids, muuid) {
 			app.logger.Error().Msgf("calc active nodes: %s is not replicating or splitbrained, deleting from active...", host)
 			continue

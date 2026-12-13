@@ -377,6 +377,121 @@ Scenario Outline: Restore ACK when a returning replica has <state>
         | its semi-sync plugin disabled           | 0       |
         | its plugin enabled without IO reconnect | 1       |
 
+Scenario: ACK recovery waits for a quick IO reconnect before the next manager pass
+    Given cluster environment is
+    """
+    MYSYNC_DISABLE_REPLICATION_ON_MAINT=false
+    """
+    And cluster is up and running
+    When I run command on host "mysql1"
+    """
+    mysync host add mysql3 --stream-from mysql2
+    """
+    Then command return code should be "0"
+    And mysql host "mysql3" should become replica of "mysql2" within "30" seconds
+    And mysql host "mysql3" should have variable "rpl_semi_sync_slave_enabled" set to "0" within "30" seconds
+    And zookeeper node "/test/active_nodes" should match json_exactly within "30" seconds
+    """
+    ["mysql1", "mysql2"]
+    """
+    When I run command on host "mysql1"
+    """
+    mysync maint on
+    """
+    Then command return code should be "0"
+    When I run SQL on mysql host "mysql1"
+    """
+    CREATE TABLE mysql.semisync_reconnect (id INT PRIMARY KEY)
+    """
+    And I run SQL on mysql host "mysql2"
+    """
+    SET GLOBAL rpl_semi_sync_slave_enabled = OFF;
+    STOP REPLICA IO_THREAD;
+    START REPLICA IO_THREAD
+    """
+    And I run async command on host "mysql1"
+    """
+    mysql -uadmin -padmin_pwd -e "INSERT INTO mysql.semisync_reconnect VALUES (1)" >/tmp/reconnect-insert.log 2>&1
+    """
+    # The existing asynchronous connection receives the transaction without ACKing it.
+    Then I run command on host "mysql2" until result match regexp "1\s*$" with timeout "30" seconds
+    """
+    mysql -uadmin -padmin_pwd -Nse "SELECT COUNT(*) FROM mysql.semisync_reconnect WHERE id = 1" 2>/dev/null
+    """
+    When I run SQL on mysql host "mysql2"
+    """
+    SET GLOBAL rpl_semi_sync_slave_enabled = ON
+    """
+    # Keep the existing connection working, but temporarily delay recovery's connection.
+    And I run command on host "mysql2"
+    """
+    iptables -A OUTPUT -d mysql1 -p tcp --dport 3306 --syn -j DROP
+    """
+    Then command return code should be "0"
+    # Run the manager on the source so its checks do not use the blocked connection.
+    When I run command on host "mysql1" with timeout "20" seconds
+    """
+    supervisorctl stop mysync
+    """
+    Then command return code should be "0"
+    When I run command on host "mysql2" with timeout "20" seconds
+    """
+    supervisorctl stop mysync
+    """
+    Then command return code should be "0"
+    When I run command on host "mysql3" with timeout "20" seconds
+    """
+    supervisorctl stop mysync
+    """
+    Then command return code should be "0"
+    When I set zookeeper node "/test/maintenance" to
+    """
+    {"initiated_by": "test", "mode": "light"}
+    """
+    And I run command on host "mysql1" with timeout "20" seconds
+    """
+    supervisorctl start mysync
+    """
+    Then command return code should be "0"
+    And I run command on host "mysql2" until result match regexp "Replica_IO_Running: Connecting" with timeout "30" seconds
+    """
+    mysql -uadmin -padmin_pwd --vertical -e "SHOW REPLICA STATUS"
+    """
+    # The COMMIT is still waiting while recovery reconnects the IO thread.
+    When I run command on host "mysql1"
+    """
+    mysql -uadmin -padmin_pwd -Nse "SELECT COUNT(*) > 0 FROM information_schema.PROCESSLIST WHERE STATE LIKE 'Waiting for semi-sync ACK%'" 2>/dev/null
+    """
+    Then command output should match regexp
+    """
+    1\s*$
+    """
+    # Resume the connection after two manager ticks, within the recovery wait timeout.
+    When I run async command on host "mysql2"
+    """
+    sleep 4
+    iptables -D OUTPUT -d mysql1 -p tcp --dport 3306 --syn -j DROP
+    mysql -uadmin -padmin_pwd -e "STOP REPLICA IO_THREAD; START REPLICA IO_THREAD"
+    """
+    Then mysql host "mysql1" should have variable "rpl_semi_sync_master_enabled" set to "1" for "10" seconds
+    And zookeeper node "/test/active_nodes" should match json_exactly
+    """
+    ["mysql1", "mysql2"]
+    """
+    Then I run command on host "mysql1" until result match regexp "1\s*$" with timeout "30" seconds
+    """
+    mysql -uadmin -padmin_pwd -Nse "SELECT VARIABLE_VALUE = '1' FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Rpl_semi_sync_master_clients'" 2>/dev/null
+    """
+    And I run command on host "mysql1" until result match regexp "1\s*$" with timeout "30" seconds
+    """
+    mysql -uadmin -padmin_pwd -Nse "SELECT COUNT(*) FROM mysql.semisync_reconnect WHERE id = 1" 2>/dev/null
+    """
+    And mysql host "mysql1" should have variable "rpl_semi_sync_master_enabled" set to "1"
+    And zookeeper node "/test/active_nodes" should match json_exactly
+    """
+    ["mysql1", "mysql2"]
+    """
+
 Scenario: Restore multiple published ACK clients
     Given cluster environment is
     """
