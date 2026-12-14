@@ -1,10 +1,37 @@
 package mysql
 
 import (
+	"database/sql"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestGetReplicaStatusReturnsNilOnError(t *testing.T) {
+	queryErr := errors.New("query execution was interrupted")
+	for _, tc := range []struct {
+		name       string
+		queryError error
+		wantError  error
+	}{
+		{"query error", queryErr, queryErr},
+		{"no replica", sql.ErrNoRows, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			query := Mogrify(DefaultQueries[querySlaveStatus], map[string]any{"channel": ""})
+			connector := &semiSyncClientsTestConnector{
+				version:     Version{MajorVersion: 5, MinorVersion: 7, PatchVersion: 44},
+				queryErrors: map[string][]error{query: {tc.queryError}},
+			}
+			node := newSemiSyncTestNode(t, connector, semiSyncDialectDisabled)
+
+			status, err := node.GetReplicaStatus()
+			require.ErrorIs(t, err, tc.wantError)
+			require.Nil(t, status)
+		})
+	}
+}
 
 func TestSplitEventDefiner(t *testing.T) {
 	tests := []struct {
