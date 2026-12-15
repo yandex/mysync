@@ -480,7 +480,6 @@ func (app *App) stateManager() appState {
 	}
 
 	masterState := clusterState[master]
-	roleUnknown := masterState != nil && masterState.PingOk && !masterState.IsMaster && masterState.SlaveState == nil
 
 	// check if switchover required or in progress
 	if switchover != nil {
@@ -503,7 +502,7 @@ func (app *App) stateManager() appState {
 				return stateManager
 			}
 			// A transition already in progress may have changed the original master's role.
-			if roleUnknown && !app.switchoverStarted(switchover) {
+			if masterState.IsRoleUnknown() && !app.switchoverStarted(switchover) {
 				app.logger.Warn().Msgf("waiting for master %s role before starting switchover", master)
 				return stateManager
 			}
@@ -549,7 +548,7 @@ func (app *App) stateManager() appState {
 	// perform failover if needed
 
 	if !clusterStateDcs[master].PingOk || clusterStateDcs[master].IsFileSystemReadonly {
-		if roleUnknown {
+		if masterState.IsRoleUnknown() {
 			app.failoverProgress = nil
 			return stateManager
 		}
@@ -1766,9 +1765,9 @@ func (app *App) getCurrentMaster(clusterState map[string]*nodestate.NodeState) (
 		return "", fmt.Errorf("failed to get current master from dcs: %w", err)
 	}
 	if dcsMaster != "" {
-		state, ok := clusterState[dcsMaster]
+		state := clusterState[dcsMaster]
 		// Keep the DCS master unless it is confirmed to be a replica.
-		if ok && state != nil && (!state.PingOk || state.IsMaster || state.SlaveState == nil) {
+		if state != nil && (!state.PingOk || state.IsMaster || state.IsRoleUnknown()) {
 			return dcsMaster, nil
 		}
 		app.logger.Error().Msgf("current master %s from dcs is stale; live state: %v", dcsMaster, state)

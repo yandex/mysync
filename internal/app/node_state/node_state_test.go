@@ -7,6 +7,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestIsRoleUnknown(t *testing.T) {
+	var missing *NodeState
+	require.False(t, missing.IsRoleUnknown())
+	require.False(t, (&NodeState{}).IsRoleUnknown())
+	require.False(t, (&NodeState{PingOk: true, IsMaster: true}).IsRoleUnknown())
+	require.False(t, (&NodeState{PingOk: true, SlaveState: &SlaveState{}}).IsRoleUnknown())
+	require.True(t, (&NodeState{PingOk: true}).IsRoleUnknown())
+}
+
 func TestNeedsSemiSyncSlaveRecovery(t *testing.T) {
 	active, inactive := true, false
 	testCases := []struct {
