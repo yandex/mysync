@@ -479,6 +479,9 @@ func (app *App) stateManager() appState {
 		}
 	}
 
+	masterState := clusterState[master]
+	roleUnknown := masterState != nil && masterState.PingOk && !masterState.IsMaster && masterState.SlaveState == nil
+
 	// check if switchover required or in progress
 	if switchover != nil {
 		// failover via DCS is suppressed during light maintenance (only manual switchover is allowed)
@@ -497,6 +500,11 @@ func (app *App) stateManager() appState {
 				if err != nil {
 					app.logger.Error().Err(err).Msg("failed to report switchover timeout")
 				}
+				return stateManager
+			}
+			// A transition already in progress may have changed the original master's role.
+			if roleUnknown && !app.switchoverStarted(switchover) {
+				app.logger.Warn().Msgf("waiting for master %s role before starting switchover", master)
 				return stateManager
 			}
 			err = app.approveSwitchover(switchover, activeNodes, clusterState)
@@ -541,6 +549,10 @@ func (app *App) stateManager() appState {
 	// perform failover if needed
 
 	if !clusterStateDcs[master].PingOk || clusterStateDcs[master].IsFileSystemReadonly {
+		if roleUnknown {
+			app.failoverProgress = nil
+			return stateManager
+		}
 		app.logger.Error().Msgf("MASTER FAILURE")
 		if app.t.Get(NodeFailedAt, master).IsZero() {
 			now := time.Now()
@@ -571,17 +583,16 @@ func (app *App) stateManager() appState {
 		}
 	}
 
-	masterState := clusterState[master]
-	if !masterState.PingOk {
+	if !masterState.PingOk || !masterState.IsMaster {
 		app.logger.Error().Msgf("MASTER SUSPICIOUS, do not perform any kind of repair")
 		return stateManager
 	}
 
-	masterConfirmed := masterState.IsMaster
-	if masterConfirmed {
-		app.repairOfflineMode(clusterState, master)
-		app.repairCluster(clusterState, clusterStateDcs, master)
-	}
+	// set hosts online or offline depending on replication lag
+	app.repairOfflineMode(clusterState, master)
+
+	// analyze and repair cluster
+	app.repairCluster(clusterState, clusterStateDcs, master)
 
 	// perform after-crash failover if needed
 	if app.config.ResetupCrashedHosts && countHANodes(clusterState) > 1 && clusterStateDcs[master].DaemonState != nil && clusterStateDcs[master].DaemonState.CrashRecovery {
@@ -604,11 +615,9 @@ func (app *App) stateManager() appState {
 	}
 
 	// if everything is fine - update active nodes
-	if masterConfirmed {
-		err = app.updateActiveNodes(clusterState, clusterStateDcs, activeNodes, master)
-		if err != nil {
-			app.logger.Error().Err(err).Msg("failed to update active nodes in dcs")
-		}
+	err = app.updateActiveNodes(clusterState, clusterStateDcs, activeNodes, master)
+	if err != nil {
+		app.logger.Error().Err(err).Msg("failed to update active nodes in dcs")
 	}
 
 	if app.config.ReplMon {
@@ -616,11 +625,6 @@ func (app *App) stateManager() appState {
 		if err != nil {
 			app.logger.Error().Err(err).Msg("failed to update repl_mon timestamp")
 		}
-	}
-
-	if !masterConfirmed {
-		app.logger.Warn().Msgf("master %s role is unknown; skipping topology repairs", master)
-		return stateManager
 	}
 
 	clusterAdapter := app_dcs.NewOptimizationClusterAdapter(
@@ -2189,11 +2193,6 @@ func (app *App) repairCascadeNode(node *mysql.Node, clusterState map[string]*nod
 	}
 
 	if upstreamCandidate != upstreamMaster {
-		candidateGTIDs, ok := getNodeExecutedGTIDs(clusterState[upstreamCandidate])
-		if !ok {
-			app.logger.Warn().Msgf("repair: upstream candidate %s state is unknown", upstreamCandidate)
-			return
-		}
 		if isReplicationRunning {
 			app.logger.Info().Msgf("repair: new stream_from candidate found. Stopping replication.")
 			// Stop Slave in order to allow new `stream_from` to catch-up (if needed)
@@ -2211,13 +2210,20 @@ func (app *App) repairCascadeNode(node *mysql.Node, clusterState map[string]*nod
 		// As a result, we know that myGTIDs fetched AFTER candidate's GTIDs...
 		// We should wait until myGTIDs (fetched later) are lower or equal to candidateGTIDs (fetched earlier)
 		mySlaveStatus, err := node.GetReplicaStatus() // retrieve fresh GTIDs
-		if mySlaveStatus == nil {
-			app.logger.Warn().Err(err).Msg("repair: cannot obtain own SLAVE/REPLICA STATUS")
+		if err != nil {
+			app.logger.Warn().Msgf("repair: cannot obtain own SLAVE/REPLICA STATUS")
 			return
 		}
 		myGTIDs := gtids.ParseGtidSet(mySlaveStatus.GetExecutedGtidSet())
 
+		candidateState := clusterState[upstreamCandidate]
 		candidateNode := app.cluster.Get(upstreamCandidate)
+		var candidateGTIDs gtids.GTIDSet
+		if candidateState.IsMaster {
+			candidateGTIDs = gtids.ParseGtidSet(candidateState.MasterState.ExecutedGtidSet)
+		} else {
+			candidateGTIDs = gtids.ParseGtidSet(candidateState.SlaveState.ExecutedGtidSet)
+		}
 		app.logger.Debug().Msgf("repair: %s GTID set = %v, new stream_from GTID set is %v", host, myGTIDs, candidateGTIDs)
 
 		candidateUUID, err := candidateNode.UUID()

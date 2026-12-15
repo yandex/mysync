@@ -630,7 +630,7 @@ func (n *Node) Ping() (bool, error) {
 	return result.Ok > 0, err
 }
 
-// GetReplicaStatus returns replica status, or nil if no channel exists or an error occurs.
+// GetReplicaStatus returns slave/replica status or nil if node is master
 func (n *Node) GetReplicaStatus() (ReplicaStatus, error) {
 	return n.ReplicaStatusWithTimeout(n.config.DBTimeout, n.config.ReplicationChannel)
 }
@@ -650,10 +650,7 @@ func (n *Node) ReplicaStatusWithTimeout(timeout time.Duration, channel string) (
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
-	if err != nil {
-		return nil, err
-	}
-	return status, nil
+	return status, err
 }
 
 func (n *Node) GetVersion() (*Version, error) {

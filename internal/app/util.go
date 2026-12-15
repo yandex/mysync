@@ -19,19 +19,6 @@ type nodePosition struct {
 	priority int64
 }
 
-func getNodeExecutedGTIDs(state *nodestate.NodeState) (gtids.GTIDSet, bool) {
-	if state == nil {
-		return nil, false
-	}
-	if state.IsMaster && state.MasterState != nil {
-		return gtids.ParseGtidSet(state.MasterState.ExecutedGtidSet), true
-	}
-	if !state.IsMaster && state.SlaveState != nil {
-		return gtids.ParseGtidSet(state.SlaveState.ExecutedGtidSet), true
-	}
-	return nil, false
-}
-
 // find most desirable node based on priority and lag
 func getMostDesirableNode(logger *log.Logger, positions []nodePosition, priorityChoiceMaxLag time.Duration) (string, error) {
 	printHostPriorities(logger, positions)
