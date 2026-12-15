@@ -20,7 +20,7 @@ Feature: repl_mon tests
       """
     And I run SQL on mysql host "mysql1"
       """
-        SELECT (CURRENT_TIMESTAMP(3) - ts) < 2 as res FROM mysql.mysync_repl_mon
+        SELECT ts > CURRENT_TIMESTAMP(3) - INTERVAL 2 SECOND AS res FROM mysql.mysync_repl_mon
       """
     Then SQL result should match json
       """
