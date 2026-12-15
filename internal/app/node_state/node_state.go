@@ -35,6 +35,11 @@ type NodeState struct {
 	ShowOnlyGTIDDiff bool
 }
 
+// IsRoleUnknown reports whether the node answered ping but its replication role could not be determined.
+func (ns *NodeState) IsRoleUnknown() bool {
+	return ns != nil && ns.PingOk && !ns.IsMaster && ns.SlaveState == nil
+}
+
 func (ns *NodeState) IsReplicationPermanentlyBroken() (bool, int) {
 	slaveState := ns.SlaveState
 	if slaveState != nil {

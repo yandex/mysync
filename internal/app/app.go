@@ -479,6 +479,8 @@ func (app *App) stateManager() appState {
 		}
 	}
 
+	masterState := clusterState[master]
+
 	// check if switchover required or in progress
 	if switchover != nil {
 		// failover via DCS is suppressed during light maintenance (only manual switchover is allowed)
@@ -497,6 +499,11 @@ func (app *App) stateManager() appState {
 				if err != nil {
 					app.logger.Error().Err(err).Msg("failed to report switchover timeout")
 				}
+				return stateManager
+			}
+			// A transition already in progress may have changed the original master's role.
+			if masterState.IsRoleUnknown() && !app.switchoverStarted(switchover) {
+				app.logger.Warn().Msgf("waiting for master %s role before starting switchover", master)
 				return stateManager
 			}
 			err = app.approveSwitchover(switchover, activeNodes, clusterState)
@@ -541,6 +548,10 @@ func (app *App) stateManager() appState {
 	// perform failover if needed
 
 	if !clusterStateDcs[master].PingOk || clusterStateDcs[master].IsFileSystemReadonly {
+		if masterState.IsRoleUnknown() {
+			app.failoverProgress = nil
+			return stateManager
+		}
 		app.logger.Error().Msgf("MASTER FAILURE")
 		if app.t.Get(NodeFailedAt, master).IsZero() {
 			now := time.Now()
@@ -571,7 +582,7 @@ func (app *App) stateManager() appState {
 		}
 	}
 
-	if !clusterState[master].PingOk {
+	if !masterState.PingOk || !masterState.IsMaster {
 		app.logger.Error().Msgf("MASTER SUSPICIOUS, do not perform any kind of repair")
 		return stateManager
 	}
@@ -1754,13 +1765,9 @@ func (app *App) getCurrentMaster(clusterState map[string]*nodestate.NodeState) (
 		return "", fmt.Errorf("failed to get current master from dcs: %w", err)
 	}
 	if dcsMaster != "" {
-		state, ok := clusterState[dcsMaster]
-		// A manager can temporarily be unable to observe the master while it is
-		// being stopped or restarted.  This is not evidence that the DCS value is
-		// stale: trusting it lets the regular failover/quorum flow handle that
-		// situation.  Repair DCS only after observing a reachable node that is no
-		// longer a master (for example, after an interrupted switchover).
-		if ok && state != nil && (!state.PingOk || state.IsMaster) {
+		state := clusterState[dcsMaster]
+		// Keep the DCS master unless it is confirmed to be a replica.
+		if state != nil && (!state.PingOk || state.IsMaster || state.IsRoleUnknown()) {
 			return dcsMaster, nil
 		}
 		app.logger.Error().Msgf("current master %s from dcs is stale; live state: %v", dcsMaster, state)

@@ -41,6 +41,48 @@ func TestCheckMasterVisibleWithoutHealthyMaster(t *testing.T) {
 	require.False(t, visible)
 }
 
+func TestManagerWaitsForMasterRole(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		dcsPingOK bool
+	}{
+		{"skip failover", false},
+		{"skip repl_mon update", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, nodes := newFailoverRetryApp(t, "", nil)
+			app.config.ReplMon = true
+			app.config.ReplMonSchemeName, app.config.ReplMonTableName = "monitoring", "heartbeat"
+			nodes["A"].available = true
+			nodes["A"].heartbeat = "100.000"
+			statusQuery := mysql.Mogrify(mysql.DefaultQueries["slave_status"], map[string]any{"channel": ""})
+			nodes["A"].queryHook = func(query string) error {
+				if query == statusQuery {
+					return errors.New("status query interrupted")
+				}
+				return nil
+			}
+
+			mockDCS := app.appDCS.(*MockIAppDCS)
+			mockDCS.EXPECT().GetHealthState("A", gomock.Any()).
+				SetArg(1, nodestate.NodeState{PingOk: tc.dcsPingOK})
+			mockDCS.EXPECT().GetHealthState(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			mockDCS.EXPECT().GetCurrentSwitchover().Return(nil, dcs.ErrNotFound)
+			mockDCS.EXPECT().GetMasterHostFromDcs().Return("A", nil)
+			mockDCS.EXPECT().GetActiveNodes().Return(app.cluster.HANodeHosts(), nil)
+			mockDCS.EXPECT().GetMaintenance().Return(nil, dcs.ErrNotFound)
+			if !tc.dcsPingOK {
+				app.t.Set(NodeFailedAt, "A", time.Now())
+				mockDCS.EXPECT().GetLastSwitchover(gomock.Any()).Return(dcs.ErrNotFound).AnyTimes()
+			}
+			mockDCS.EXPECT().CreateCurrentSwitchover(gomock.Any()).Times(0)
+			mockDCS.EXPECT().SetReplMonTS(gomock.Any()).Times(0)
+
+			require.Equal(t, appState(stateManager), app.stateManager())
+		})
+	}
+}
+
 func TestNodeStateCheckAtAfterPing(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

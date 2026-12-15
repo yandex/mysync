@@ -449,6 +449,33 @@ func TestGetCurrentMaster_UnreachableDCSMasterIsRetained(t *testing.T) {
 	require.Equal(t, "master", host)
 }
 
+func TestGetCurrentMaster_UnknownDCSMasterRoleIsRetained(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockDCS := NewMockIAppDCS(ctrl)
+	mockDCS.EXPECT().GetMasterHostFromDcs().Return("master", nil)
+	mockDCS.EXPECT().SetMasterHost(gomock.Any()).Times(0)
+
+	app := newTestApp(t, minConfig(), mockDCS)
+	cs := map[string]*nodestate.NodeState{
+		"master": {
+			PingOk: true,
+			Error:  "Error 1317: Query execution was interrupted",
+		},
+		"old-master": {
+			PingOk:     true,
+			IsMaster:   true,
+			IsReadOnly: true,
+			IsOffline:  true,
+		},
+	}
+
+	host, err := app.getCurrentMaster(cs)
+	require.NoError(t, err)
+	require.Equal(t, "master", host)
+}
+
 func TestGetCurrentMaster_StaleDCSMasterWithOnlyReplicasReturnsNoMaster(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
