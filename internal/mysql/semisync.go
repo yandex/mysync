@@ -134,7 +134,7 @@ func (n *Node) trySemiSync(operation func(SemiSync) error, attempts int) (SemiSy
 
 	var semiSync SemiSync
 	var err error
-	for attempt := 0; attempt < attempts; attempt++ {
+	for attempt := range attempts {
 		semiSync, err = n.getSemiSync()
 		if err != nil {
 			return nil, err

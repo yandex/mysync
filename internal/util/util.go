@@ -94,10 +94,6 @@ func Union[T any](slices ...[]T) []T {
 	return res
 }
 
-func Ptr[T any](v T) *T {
-	return &v
-}
-
 func JoinErrors(errors []error, sep string) string {
 	strs := make([]string, 0, len(errors))
 	for _, err := range errors {

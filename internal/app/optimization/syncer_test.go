@@ -11,7 +11,6 @@ import (
 	nodestate "github.com/yandex/mysync/internal/app/node_state"
 	"github.com/yandex/mysync/internal/config"
 	"github.com/yandex/mysync/internal/mysql"
-	"github.com/yandex/mysync/internal/util"
 )
 
 func TestBasicOptimization(t *testing.T) {
@@ -184,7 +183,7 @@ func TestHAClusterOptimization(t *testing.T) {
 						SyncBinlog:                1000,
 					},
 					SlaveState: &nodestate.SlaveState{
-						ReplicationLag: util.Ptr(0.0),
+						ReplicationLag: new(0.0),
 					},
 				}).AnyTimes()
 
@@ -240,7 +239,7 @@ func TestHAClusterOptimization(t *testing.T) {
 						SyncBinlog:                1000,
 					},
 					SlaveState: &nodestate.SlaveState{
-						ReplicationLag: util.Ptr(1024.0),
+						ReplicationLag: new(1024.0),
 					},
 				}).AnyTimes()
 
@@ -298,7 +297,7 @@ func TestStartNodesSetStatusEnabled(t *testing.T) {
 					SyncBinlog:                1,
 				},
 				SlaveState: &nodestate.SlaveState{
-					ReplicationLag: util.Ptr(1024.0), // high lag → not near-converged → DisabledHosts
+					ReplicationLag: new(1024.0), // high lag → not near-converged → DisabledHosts
 				},
 			}).AnyTimes()
 
@@ -368,7 +367,7 @@ func TestOneHostOptimizationPolicy(t *testing.T) {
 						SyncBinlog:                1000,
 					},
 					SlaveState: &nodestate.SlaveState{
-						ReplicationLag: util.Ptr(1024.0),
+						ReplicationLag: new(1024.0),
 					},
 				}).AnyTimes()
 
@@ -382,7 +381,7 @@ func TestOneHostOptimizationPolicy(t *testing.T) {
 						SyncBinlog:                1000,
 					},
 					SlaveState: &nodestate.SlaveState{
-						ReplicationLag: util.Ptr(1024.0),
+						ReplicationLag: new(1024.0),
 					},
 				}).AnyTimes()
 
@@ -444,7 +443,7 @@ func TestTurnBackOnOptimization(t *testing.T) {
 						SyncBinlog:                1,
 					},
 					SlaveState: &nodestate.SlaveState{
-						ReplicationLag: util.Ptr(1024.0),
+						ReplicationLag: new(1024.0),
 					},
 				}).AnyTimes()
 
@@ -502,7 +501,7 @@ func TestNetworkErrors(t *testing.T) {
 						SyncBinlog:                1000,
 					},
 					SlaveState: &nodestate.SlaveState{
-						ReplicationLag: util.Ptr(0.0),
+						ReplicationLag: new(0.0),
 					},
 				}).AnyTimes()
 
@@ -557,7 +556,7 @@ func TestNetworkErrors(t *testing.T) {
 						SyncBinlog:                1000,
 					},
 					SlaveState: &nodestate.SlaveState{
-						ReplicationLag: util.Ptr(0.0),
+						ReplicationLag: new(0.0),
 					},
 				}).AnyTimes()
 

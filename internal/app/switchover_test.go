@@ -13,7 +13,6 @@ import (
 	"github.com/yandex/mysync/internal/app/optimization"
 	"github.com/yandex/mysync/internal/dcs"
 	"github.com/yandex/mysync/internal/mysql"
-	"github.com/yandex/mysync/internal/util"
 )
 
 func testSwitchover() Switchover {
@@ -45,7 +44,7 @@ func TestSwitchoverRetryPreservesCompletedPhases(t *testing.T) {
 			attempt := func(fail bool) error {
 				// Every attempt visits the full phase list, as performSwitchover does.
 				// p.run uses the checkpoint to skip already completed actions.
-				for phase := switchoverOptimization; phase < switchoverComplete; phase++ {
+				for phase := range switchoverComplete {
 					err := p.run(phase, func() error {
 						calls[phase]++
 						if phase == switchoverFreeze {
@@ -81,7 +80,7 @@ func TestSwitchoverRetryPreservesCompletedPhases(t *testing.T) {
 			// Retrying must also preserve the topology selected during freeze.
 			require.Equal(t, "old", p.oldMaster)
 			require.Equal(t, "new", p.newMaster)
-			for phase := switchoverOptimization; phase < switchoverComplete; phase++ {
+			for phase := range switchoverComplete {
 				want := 1
 				if phase == failedPhase {
 					want = 2
@@ -463,7 +462,7 @@ func TestOptimizationTimeoutRejectsOnlyNewSwitchover(t *testing.T) {
 	app.optController = controller
 	sw := testSwitchover()
 	cs := clusterState("old", "new")
-	cs["new"].SlaveState.ReplicationLag = util.Ptr(500.0)
+	cs["new"].SlaveState.ReplicationLag = new(500.0)
 	app.switchoverProgress = &switchoverProgress{request: sw, oldMaster: "old"}
 	var rejected *Switchover
 	mockDCS.EXPECT().DeleteCurrentSwitchover().Return(nil)
