@@ -8,7 +8,6 @@ import (
 	nodestate "github.com/yandex/mysync/internal/app/node_state"
 	"github.com/yandex/mysync/internal/config"
 	"github.com/yandex/mysync/internal/mysql"
-	"github.com/yandex/mysync/internal/util"
 )
 
 type fakeExternalReplicationSourceStatus struct {
@@ -105,8 +104,8 @@ func TestReplicaConverged(t *testing.T) {
 
 	t.Run("target with high lag returns false even when another replica has low lag", func(t *testing.T) {
 		state := map[string]*nodestate.NodeState{
-			"replica1": makeState(util.Ptr(1.0)),   // low lag — but NOT the target
-			"replica2": makeState(util.Ptr(100.0)), // target — high lag
+			"replica1": makeState(new(1.0)),   // low lag — but NOT the target
+			"replica2": makeState(new(100.0)), // target — high lag
 		}
 		// Checking the target (replica2) must return false regardless of replica1.
 		_, ok := replicaConverged(state, "replica2", lowMark)
@@ -119,8 +118,8 @@ func TestReplicaConverged(t *testing.T) {
 
 	t.Run("target with low lag returns true — turbo should be skipped", func(t *testing.T) {
 		state := map[string]*nodestate.NodeState{
-			"replica1": makeState(util.Ptr(100.0)),
-			"replica2": makeState(util.Ptr(3.0)),
+			"replica1": makeState(new(100.0)),
+			"replica2": makeState(new(3.0)),
 		}
 		lag, ok := replicaConverged(state, "replica2", lowMark)
 		require.True(t, ok, "target replica2 already has low lag — turbo should be skipped")
@@ -139,7 +138,7 @@ func TestReplicaConverged(t *testing.T) {
 	})
 
 	t.Run("lag equal to lowMark is not converged", func(t *testing.T) {
-		state := map[string]*nodestate.NodeState{"replica1": makeState(util.Ptr(5.0))}
+		state := map[string]*nodestate.NodeState{"replica1": makeState(new(5.0))}
 		_, ok := replicaConverged(state, "replica1", lowMark)
 		require.False(t, ok)
 	})
