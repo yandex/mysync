@@ -16,7 +16,7 @@ func setupCrashOutput(path string) error {
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	if err == nil {
+	if info != nil {
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("%s is not a regular file", tmp)
 		}
