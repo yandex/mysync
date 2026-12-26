@@ -2689,6 +2689,10 @@ func (app *App) Run() int {
 	defer app.loggerCloser.Close()
 	defer app.unlockFile()
 
+	if err := setupCrashOutput(app.config.Crashfile); err != nil {
+		app.logger.Error().Err(err).Msg("failed to set up crash output")
+	}
+
 	app.logger.Info().Msgf("config failover: %v semisync: %v", app.config.Failover, app.config.SemiSync)
 
 	err = app.connectDCS()

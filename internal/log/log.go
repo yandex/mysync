@@ -92,6 +92,23 @@ func Open(path string, level string, bufSize int, poll time.Duration) (*Logger, 
 	return &l, dw, rw, nil
 }
 
+func (w *ReopenableWriter) reopenWithRetry(path string, sl *syslog.Writer, sigs <-chan os.Signal) {
+	delay := time.Second
+	for {
+		err := w.reopen(path)
+		if err == nil {
+			return
+		}
+		WriteSysLogError(sl, fmt.Sprintf("failed to reopen log file: %v, retrying in %s", err, delay))
+		select {
+		case <-sigs:
+			delay = time.Second
+		case <-time.After(delay):
+			delay = min(2*delay, time.Minute)
+		}
+	}
+}
+
 // ReOpenOnSignal reopens the logfile on signal.
 func ReOpenOnSignal(sig syscall.Signal, rw *ReopenableWriter, path string, sl *syslog.Writer) {
 	if rw == nil {
@@ -100,11 +117,8 @@ func ReOpenOnSignal(sig syscall.Signal, rw *ReopenableWriter, path string, sl *s
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, sig)
 	go func() {
-		for {
-			<-sigs
-			if err := rw.reopen(path); err != nil {
-				WriteSysLogError(sl, fmt.Sprintf("failed to reopen log file: %v", err))
-			}
+		for range sigs {
+			rw.reopenWithRetry(path, sl, sigs)
 		}
 	}()
 }

@@ -52,6 +52,7 @@ loglevel: Debug
 
 lockfile: /var/run/mysync/mysync.lock
 emergefile: /var/run/mysync/mysync.emerge
+crashfile: /var/run/mysync/mysync.crash
 resetupfile: /var/run/mysync/mysync.resetup
 
 resetup_crashed_hosts: False
@@ -127,6 +128,22 @@ failover waits until received GTIDs from that master remain unchanged for
 not extend this wait. If all HA replicas report running, the master's local health
 check must also report failure and be no older than `healthcheck_interval + db_timeout`.
 A missing or stale ZooKeeper health record alone does not establish master failure.
+
+### Crash reports
+
+The `crashfile` setting defaults to `/var/run/mysync/mysync.crash`.
+After acquiring the lock, the daemon writes unhandled Go panics and fatal
+runtime errors to `<crashfile>.tmp`. On the next start it moves a nonempty
+report to `<crashfile>`, replacing the previous report. Normal restarts
+preserve the last report. CLI commands leave both files untouched.
+
+Reports are readable by all local users (mode `0644`) and may contain
+sensitive data. Restrict access to the parent directory if necessary.
+
+Monitor both paths for nonempty files. If you change `crashfile`, update
+the monitoring paths too. After investigating a crash, remove `<crashfile>`
+to clear the alert. Leave `<crashfile>.tmp` in place while the daemon is
+running because the Go runtime keeps it open.
 
 ### Usage
 

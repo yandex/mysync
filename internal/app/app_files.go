@@ -1,6 +1,42 @@
 package app
 
-import "os"
+import (
+	"fmt"
+	"os"
+	"runtime/debug"
+)
+
+// Only the daemon holding the lock may rotate the previous crash report.
+func setupCrashOutput(path string) error {
+	if path == "" {
+		return fmt.Errorf("crashfile path is empty")
+	}
+	tmp := path + ".tmp"
+	info, err := os.Lstat(tmp)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", tmp)
+		}
+		if info.Size() > 0 {
+			if err := os.Rename(tmp, path); err != nil {
+				return err
+			}
+		}
+	}
+
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := f.Chmod(0o644); err != nil {
+		return err
+	}
+	return debug.SetCrashOutput(f, debug.CrashOptions{})
+}
 
 func (app *App) writeEmergeFile(msg string) {
 	app.logger.Warn().Msg("touch emerge file")

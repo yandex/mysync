@@ -51,6 +51,7 @@ type Config struct {
 	Lockfile                                string                       `config:"lockfile"`
 	InfoFile                                string                       `config:"info_file" yaml:"info_file"`
 	Emergefile                              string                       `config:"emergefile"`
+	Crashfile                               string                       `config:"crashfile"`
 	Resetupfile                             string                       `config:"resetupfile"`
 	Maintenancefile                         string                       `config:"maintenancefile"`
 	MySQL                                   MySQLConfig                  `config:"mysql"`
@@ -146,6 +147,7 @@ func DefaultConfig() (Config, error) {
 		Lockfile:          "/var/run/mysync/mysync.lock",
 		InfoFile:          "/var/run/mysync/mysync.info",
 		Emergefile:        "/var/run/mysync/mysync.emerge",
+		Crashfile:         "/var/run/mysync/mysync.crash",
 		Resetupfile:       "/var/run/mysync/mysync.resetup",
 		Maintenancefile:   "/var/run/mysync/mysync.maintenance",
 		MySQL: MySQLConfig{
