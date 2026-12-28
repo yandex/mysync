@@ -119,15 +119,14 @@ func NewApp(configFile, logLevel string, interactive bool) (*App, error) {
 var daemonLock *flock.Flock
 
 func (app *App) lockFile() error {
-	lock := flock.New(app.config.Lockfile)
-	if locked, err := lock.TryLock(); !locked {
+	daemonLock = flock.New(app.config.Lockfile)
+	if locked, err := daemonLock.TryLock(); !locked {
 		msg := "Possibly another instance is running."
 		if err != nil {
 			msg = err.Error()
 		}
 		return fmt.Errorf("failed to acquire lock on %s: %s", app.config.Lockfile, msg)
 	}
-	daemonLock = lock
 	return nil
 }
 
