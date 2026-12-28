@@ -12,7 +12,6 @@ import (
 	nodestate "github.com/yandex/mysync/internal/app/node_state"
 	"github.com/yandex/mysync/internal/config"
 	"github.com/yandex/mysync/internal/dcs"
-	"github.com/yandex/mysync/internal/log"
 	"github.com/yandex/mysync/internal/mysql"
 )
 
@@ -20,11 +19,9 @@ import (
 // appDCS is injected so tests can pass a MockIAppDCS.
 func newTestApp(t *testing.T, cfg *config.Config, appDCS IAppDCS) *App {
 	t.Helper()
-	logger, _, _, err := log.Open("/dev/null", "fatal", 100, 0)
-	require.NoError(t, err)
 	return &App{
 		config:       cfg,
-		logger:       logger,
+		logger:       newTestLogger(t),
 		t:            NewTimings(),
 		appDCS:       appDCS,
 		switchHelper: mysql.NewSwitchHelper(cfg),

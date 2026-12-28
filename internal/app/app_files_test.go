@@ -19,7 +19,6 @@ func TestCrashOutputRecordsPanic(t *testing.T) {
 	}
 
 	path := filepath.Join(t.TempDir(), "mysync.crash")
-	require.NoError(t, os.WriteFile(path+".tmp", nil, 0o600))
 
 	// Re-run just this test in a child process with the report path in its environment.
 	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
@@ -29,9 +28,6 @@ func TestCrashOutputRecordsPanic(t *testing.T) {
 	report, err := os.ReadFile(path + ".tmp")
 	require.NoError(t, err)
 	require.Contains(t, string(report), "panic: worker failed")
-	info, err := os.Stat(path + ".tmp")
-	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0o644), info.Mode().Perm())
 	require.NoFileExists(t, path)
 }
 

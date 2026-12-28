@@ -35,7 +35,7 @@ func TestGetAvailabilityZone(t *testing.T) {
 }
 
 func TestNewOfflineModeFilter(t *testing.T) {
-	logger := getLogger()
+	logger := newTestLogger(t)
 
 	require.IsType(t, &neverAllowOfflineFilter{}, NewOfflineModeFilter(&config.Config{OfflineModeMaxOfflinePct: 0}, logger))
 	require.IsType(t, &neverAllowOfflineFilter{}, NewOfflineModeFilter(&config.Config{OfflineModeMaxOfflinePct: -1}, logger))
@@ -146,7 +146,7 @@ func TestAzLimitedOfflineFilter_CanSetOffline(t *testing.T) {
 		},
 	}
 
-	logger := getLogger()
+	logger := newTestLogger(t)
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -157,7 +157,7 @@ func TestAzLimitedOfflineFilter_CanSetOffline(t *testing.T) {
 }
 
 func TestAzLimitedOfflineFilter_EmptySeparator_AllHostsSameZone(t *testing.T) {
-	logger := getLogger()
+	logger := newTestLogger(t)
 
 	f := &azLimitedOfflineFilter{maxOfflinePct: 50, azSeparator: "", logger: logger}
 	state := map[string]*nodestate.NodeState{
@@ -171,7 +171,7 @@ func TestAzLimitedOfflineFilter_EmptySeparator_AllHostsSameZone(t *testing.T) {
 }
 
 func TestAzLimitedOfflineFilter_PendingOfflineByAZ(t *testing.T) {
-	logger := getLogger()
+	logger := newTestLogger(t)
 	const sep = "-"
 
 	f := &azLimitedOfflineFilter{maxOfflinePct: 50, azSeparator: sep, logger: logger}

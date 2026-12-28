@@ -137,8 +137,12 @@ runtime errors to `<crashfile>.tmp`. On the next start it moves a nonempty
 report to `<crashfile>`, replacing the previous report. Normal restarts
 preserve the last report. CLI commands leave both files untouched.
 
-Reports are readable by all local users (mode `0644`) and may contain
-sensitive data. Restrict access to the parent directory if necessary.
+Use distinct paths for `crashfile`, `<crashfile>.tmp`, `lockfile`, `log`,
+`info_file`, `emergefile`, `resetupfile` and `maintenancefile`.
+
+Reports may contain sensitive data. MySync creates new files with mode
+`0644` subject to the process umask and preserves existing permissions.
+Restrict access to the parent directory if necessary.
 
 Monitor both paths for nonempty files. If you change `crashfile`, update
 the monitoring paths too. After investigating a crash, remove `<crashfile>`

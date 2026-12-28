@@ -32,9 +32,6 @@ func setupCrashOutput(path string) error {
 		return err
 	}
 	defer f.Close()
-	if err := f.Chmod(0o644); err != nil {
-		return err
-	}
 	return debug.SetCrashOutput(f, debug.CrashOptions{})
 }
 

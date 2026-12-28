@@ -3,6 +3,8 @@ package log
 import (
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -11,41 +13,72 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func requireLogWrite(t *testing.T, w *ReopenableWriter, path, message string) {
+	t.Helper()
+	_, err := w.Write([]byte(message))
+	require.NoError(t, err)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, message, string(data))
+}
+
+func TestReopenDuringWrites(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mysync.log")
+	w := &ReopenableWriter{}
+	require.NoError(t, w.reopen(path))
+	defer func() { require.NoError(t, w.Close()) }()
+
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for range 100 {
+			if err := w.reopen(path); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	})
+	const messages = 1000
+	for range messages {
+		if _, err := w.Write([]byte("event\n")); err != nil {
+			t.Error(err)
+			break
+		}
+	}
+	wg.Wait()
+
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, strings.Repeat("event\n", messages), string(data))
+}
+
 func TestReopenAfterTemporaryFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		check := require.New(t)
 		path := filepath.Join(t.TempDir(), "mysync.log")
 		w := &ReopenableWriter{}
-		check.NoError(w.reopen(path + ".1"))
-		defer func() { check.NoError(w.fh.Load().Close()) }()
-
-		checkWrite := func(file, message string) {
-			t.Helper()
-			_, err := w.Write([]byte(message))
-			check.NoError(err)
-			data, err := os.ReadFile(file)
-			check.NoError(err)
-			check.Equal(message, string(data))
-		}
+		require.NoError(t, w.reopen(path+".1"))
+		defer func() { require.NoError(t, w.Close()) }()
 
 		// Block reopening by putting a directory at the log path.
-		check.NoError(os.Mkdir(path, 0o755))
+		require.NoError(t, os.Mkdir(path, 0o755))
 		go w.reopenWithRetry(path, nil, nil)
 		synctest.Wait()
-		checkWrite(path+".1", "during retry")
+		requireLogWrite(t, w, path+".1", "during retry")
 
-		check.NoError(os.Remove(path))
+		require.NoError(t, os.Remove(path))
 		time.Sleep(time.Second)
 		synctest.Wait()
-		checkWrite(path, "after retry")
+		requireLogWrite(t, w, path, "after retry")
 	})
 }
 
 func TestSignalInterruptsReopenDelay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "mysync.log")
-		require.NoError(t, os.Mkdir(path, 0o755))
 		w := &ReopenableWriter{}
+		require.NoError(t, w.reopen(path+".1"))
+		defer func() { require.NoError(t, w.Close()) }()
+
+		require.NoError(t, os.Mkdir(path, 0o755))
 		sigs := make(chan os.Signal, 1)
 		go w.reopenWithRetry(path, nil, sigs)
 		synctest.Wait()
@@ -53,7 +86,6 @@ func TestSignalInterruptsReopenDelay(t *testing.T) {
 		require.NoError(t, os.Remove(path))
 		sigs <- syscall.SIGUSR2
 		synctest.Wait()
-		require.FileExists(t, path)
-		require.NoError(t, w.fh.Load().Close())
+		requireLogWrite(t, w, path, "after SIGUSR2")
 	})
 }
