@@ -40,7 +40,6 @@ type App struct {
 	dcs                 dcs.DCS
 	appDCS              IAppDCS
 	cluster             *mysql.Cluster
-	filelock            *flock.Flock
 	t                   *Timings
 	slaveReadPositions  map[string]string
 	daemonState         *nodestate.DaemonState
@@ -116,20 +115,20 @@ func NewApp(configFile, logLevel string, interactive bool) (*App, error) {
 	return app, nil
 }
 
+// Keep the lock alive until process exit. Go writes the crash report after Run's defers.
+var daemonLock *flock.Flock
+
 func (app *App) lockFile() error {
-	app.filelock = flock.New(app.config.Lockfile)
-	if locked, err := app.filelock.TryLock(); !locked {
+	lock := flock.New(app.config.Lockfile)
+	if locked, err := lock.TryLock(); !locked {
 		msg := "Possibly another instance is running."
 		if err != nil {
 			msg = err.Error()
 		}
 		return fmt.Errorf("failed to acquire lock on %s: %s", app.config.Lockfile, msg)
 	}
+	daemonLock = lock
 	return nil
-}
-
-func (app *App) unlockFile() {
-	_ = app.filelock.Unlock()
 }
 
 func (app *App) baseContext() context.Context {
@@ -2687,7 +2686,6 @@ func (app *App) Run() int {
 		return 1
 	}
 	defer app.loggerCloser.Close()
-	defer app.unlockFile()
 
 	if err := setupCrashOutput(app.config.Crashfile); err != nil {
 		app.logger.Error().Err(err).Msg("failed to set up crash output")
