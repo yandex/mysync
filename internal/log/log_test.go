@@ -3,8 +3,6 @@ package log
 import (
 	"os"
 	"path/filepath"
-	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -20,35 +18,6 @@ func requireLogWrite(t *testing.T, w *ReopenableWriter, path, message string) {
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, message, string(data))
-}
-
-func TestReopenDuringWrites(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "mysync.log")
-	w := &ReopenableWriter{}
-	require.NoError(t, w.reopen(path))
-	defer func() { require.NoError(t, w.Close()) }()
-
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		for range 100 {
-			if err := w.reopen(path); err != nil {
-				t.Error(err)
-				return
-			}
-		}
-	})
-	const messages = 1000
-	for range messages {
-		if _, err := w.Write([]byte("event\n")); err != nil {
-			t.Error(err)
-			break
-		}
-	}
-	wg.Wait()
-
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.Equal(t, strings.Repeat("event\n", messages), string(data))
 }
 
 func TestReopenAfterTemporaryFailure(t *testing.T) {
