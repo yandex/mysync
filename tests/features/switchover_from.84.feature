@@ -17,13 +17,6 @@ Feature: manual switchover from old master
       """
       switchover scheduled
       """
-    And zookeeper node "/test/switch" should match json
-      """
-      {
-        "from": "mysql1",
-        "master_transition": "switchover"
-      }
-      """
     Then zookeeper node "/test/last_rejected_switch" should match json within "30" seconds
       """
       {
@@ -38,6 +31,7 @@ Feature: manual switchover from old master
           }
       }
       """
+    And zookeeper node "/test/switch" should not exist
 
   Scenario Outline: if switchover was approved, it will not be rejected
     Given cluster environment is
