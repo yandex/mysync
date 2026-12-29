@@ -1,7 +1,7 @@
 package app
 
 import (
-	"fmt"
+	"os"
 	"testing"
 	"time"
 
@@ -115,7 +115,7 @@ func TestDesirableNodeWithZeroPriorityWorksAsFindMostRecentNode(t *testing.T) {
 	// Priority does NOT affect findMostRecentNodeAndDetectSplitbrain
 	var positions []nodePosition
 	var host string
-	logger := getLogger()
+	logger := newTestLogger(t)
 
 	positions = []nodePosition{
 		{"A", mustGTIDSet("6DBC0B04-4B09-43DC-86CC-9AF852DED919:1-101," +
@@ -170,7 +170,7 @@ func TestDesirableNodeWithZeroPriorityWorksAsFindMostRecentNode(t *testing.T) {
 func TestFindMostDesirableNodeDependsOnPriority(t *testing.T) {
 	var positions []nodePosition
 	var host string
-	logger := getLogger()
+	logger := newTestLogger(t)
 
 	positions = []nodePosition{
 		{"A", mustGTIDSet("6DBC0B04-4B09-43DC-86CC-9AF852DED919:1-101," +
@@ -305,13 +305,12 @@ func TestCalcLagBytes(t *testing.T) {
 	require.Equal(t, int(calcLagBytes(binlogs, "bin.0007", 100)), 0)
 }
 
-func getLogger() *log.Logger {
-	l, closer, _, err := log.Open("/dev/null", "fatal", 100, 0)
-	if err != nil {
-		panic(fmt.Sprintf("failed to create logger: %v", err))
-	}
-	_ = closer
-	return l
+func newTestLogger(t *testing.T) *log.Logger {
+	t.Helper()
+	logger, closer, _, err := log.Open(os.DevNull, "fatal", 100, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, closer.Close()) })
+	return logger
 }
 
 func TestIsSplitBrained(t *testing.T) {

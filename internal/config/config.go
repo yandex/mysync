@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/heetch/confita"
@@ -51,6 +52,7 @@ type Config struct {
 	Lockfile                                string                       `config:"lockfile"`
 	InfoFile                                string                       `config:"info_file" yaml:"info_file"`
 	Emergefile                              string                       `config:"emergefile"`
+	Crashfile                               string                       `config:"crashfile"`
 	Resetupfile                             string                       `config:"resetupfile"`
 	Maintenancefile                         string                       `config:"maintenancefile"`
 	MySQL                                   MySQLConfig                  `config:"mysql"`
@@ -146,6 +148,7 @@ func DefaultConfig() (Config, error) {
 		Lockfile:          "/var/run/mysync/mysync.lock",
 		InfoFile:          "/var/run/mysync/mysync.info",
 		Emergefile:        "/var/run/mysync/mysync.emerge",
+		Crashfile:         "/var/run/mysync/mysync.crash",
 		Resetupfile:       "/var/run/mysync/mysync.resetup",
 		Maintenancefile:   "/var/run/mysync/mysync.maintenance",
 		MySQL: MySQLConfig{
@@ -268,6 +271,42 @@ func (cfg *Config) Validate() error {
 	}
 	if cfg.ASync && !cfg.ReplMon {
 		return fmt.Errorf("repl mon must be enabled to run mysync in async mode")
+	}
+	return cfg.validateFilePaths()
+}
+
+func (cfg *Config) validateFilePaths() error {
+	var crashTmp string
+	if cfg.Crashfile != "" {
+		crashTmp = cfg.Crashfile + ".tmp"
+	}
+	files := []struct{ name, path string }{
+		{"log", cfg.Log},
+		{"lockfile", cfg.Lockfile},
+		{"info_file", cfg.InfoFile},
+		{"emergefile", cfg.Emergefile},
+		{"crashfile", cfg.Crashfile},
+		{"crashfile.tmp", crashTmp},
+		{"resetupfile", cfg.Resetupfile},
+		{"maintenancefile", cfg.Maintenancefile},
+	}
+	seen := make(map[string]string)
+	for _, file := range files {
+		if file.path == "" {
+			continue
+		}
+		path, err := filepath.Abs(file.path)
+		if err != nil {
+			return fmt.Errorf("resolve %s: %w", file.name, err)
+		}
+		// /var/run may point to /run even before the file exists.
+		if dir, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
+			path = filepath.Join(dir, filepath.Base(path))
+		}
+		if other, ok := seen[path]; ok {
+			return fmt.Errorf("%s and %s use the same path %q", other, file.name, path)
+		}
+		seen[path] = file.name
 	}
 	return nil
 }
