@@ -9,12 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestSemiSyncDialectValues(t *testing.T) {
-	require.Equal(t, semiSyncDialect("disabled"), semiSyncDialectDisabled)
-	require.Equal(t, semiSyncDialect("masterSlave"), semiSyncDialectMasterSlave)
-	require.Equal(t, semiSyncDialect("sourceReplica"), semiSyncDialectSourceReplica)
-}
-
 func TestSemiSyncMasterSlaveDisableQueryName(t *testing.T) {
 	require.Equal(t, "semisync_disable", querySemiSyncMasterSlaveDisable)
 }

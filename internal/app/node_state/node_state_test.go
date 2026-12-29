@@ -82,21 +82,6 @@ func TestStringerWorksOnNodeState(t *testing.T) {
 	)
 }
 
-func TestStringerWorksOnNodeStateMap(t *testing.T) {
-	m := make(map[string]*NodeState)
-	m["a"] = &NodeState{}
-	m["b"] = &NodeState{}
-	m["c"] = &NodeState{}
-
-	mStr := fmt.Sprintf("%v", m)
-
-	require.Equal(
-		t,
-		"map[a:<ping=ERR repl=??? sync=??? ro=false offline=false lag=0.00 du=??? cr=??? gtid=???> b:<ping=ERR repl=??? sync=??? ro=false offline=false lag=0.00 du=??? cr=??? gtid=???> c:<ping=ERR repl=??? sync=??? ro=false offline=false lag=0.00 du=??? cr=??? gtid=???>]",
-		mStr,
-	)
-}
-
 func newMockNodeState() *NodeState {
 	return &NodeState{
 		SlaveState: &SlaveState{

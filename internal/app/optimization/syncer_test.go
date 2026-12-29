@@ -14,129 +14,50 @@ import (
 )
 
 func TestBasicOptimization(t *testing.T) {
-	t.Run("Sync on master does nothing", func(t *testing.T) {
+	logger := zerolog.Nop()
+	cfg := config.OptimizationConfig{
+		LowReplicationMark:  5 * time.Second,
+		HighReplicationMark: 120 * time.Second,
+	}
+	settings := mysql.ReplicationSettings{InnodbFlushLogAtTrxCommit: 1, SyncBinlog: 1}
+
+	t.Run("no hosts scheduled for optimization", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
-		logger := zerolog.Nop()
-
-		config := config.OptimizationConfig{
-			LowReplicationMark:  5 * time.Second,
-			HighReplicationMark: 120 * time.Second,
-		}
-
-		master := NewMockNode(ctrl)
-		master.EXPECT().GetReplicationSettings().
-			Return(mysql.ReplicationSettings{InnodbFlushLogAtTrxCommit: 1, SyncBinlog: 1}, nil).AnyTimes()
-
 		cluster := NewMockCluster(ctrl)
-		cluster.EXPECT().GetMaster().
-			Return("master").AnyTimes()
-		cluster.EXPECT().GetNode("master").
-			Return(master).AnyTimes()
-		cluster.EXPECT().GetState("master").
-			Return(
-				nodestate.NodeState{
-					ReplicationSettings: &mysql.ReplicationSettings{
-						InnodbFlushLogAtTrxCommit: 1,
-						SyncBinlog:                1,
-					},
-				}).AnyTimes()
+		cluster.EXPECT().GetMaster().Return("master").AnyTimes()
+		cluster.EXPECT().GetState("master").Return(nodestate.NodeState{
+			IsMaster: true, ReplicationSettings: &settings,
+		}).AnyTimes()
+		dcs := NewMockDCS(ctrl)
+		dcs.EXPECT().GetHosts().Return([]string{}, nil)
 
-		Dcs := NewMockDCS(ctrl)
-		Dcs.EXPECT().GetHosts().
-			Return([]string{}, nil)
-
-		opt := NewSyncer(&logger, config, Dcs)
-		err := opt.Sync(cluster)
-		require.NoError(t, err)
+		require.NoError(t, NewSyncer(&logger, cfg, dcs).Sync(cluster))
 	})
 
-	t.Run("Sync on master with 'optimizing' dcs status turns optimization off", func(t *testing.T) {
+	t.Run("promotion stops optimization even with stale replica lag", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
-		logger := zerolog.Nop()
-
-		config := config.OptimizationConfig{
-			LowReplicationMark:  5 * time.Second,
-			HighReplicationMark: 120 * time.Second,
-		}
-
 		master := NewMockNode(ctrl)
-		master.EXPECT().GetReplicationSettings().
-			Return(mysql.ReplicationSettings{InnodbFlushLogAtTrxCommit: 1, SyncBinlog: 1}, nil).AnyTimes()
-		master.EXPECT().
-			SetReplicationSettings(mysql.ReplicationSettings{
-				InnodbFlushLogAtTrxCommit: 1,
-				SyncBinlog:                1,
-			})
+		master.EXPECT().SetReplicationSettings(settings)
 
 		cluster := NewMockCluster(ctrl)
-		cluster.EXPECT().GetMaster().
-			Return("master").AnyTimes()
-		cluster.EXPECT().GetNode("master").
-			Return(master).AnyTimes()
-		cluster.EXPECT().GetState("master").
-			Return(
-				nodestate.NodeState{
-					ReplicationSettings: &mysql.ReplicationSettings{
-						InnodbFlushLogAtTrxCommit: 1,
-						SyncBinlog:                1,
-					},
-				}).AnyTimes()
+		cluster.EXPECT().GetMaster().Return("master").AnyTimes()
+		cluster.EXPECT().GetNode("master").Return(master).AnyTimes()
+		cluster.EXPECT().GetState("master").Return(nodestate.NodeState{
+			IsMaster:            true,
+			ReplicationSettings: &settings,
+			SlaveState:          &nodestate.SlaveState{ReplicationLag: new(300.0)},
+		}).AnyTimes()
 
-		Dcs := NewMockDCS(ctrl)
-		Dcs.EXPECT().GetHosts().
-			Return([]string{"master"}, nil)
-		Dcs.EXPECT().GetState("master").
-			Return(&DCSState{Status: "enabled"}, nil)
-		Dcs.EXPECT().DeleteHosts("master")
+		dcs := NewMockDCS(ctrl)
+		dcs.EXPECT().GetHosts().Return([]string{"master"}, nil)
+		dcs.EXPECT().GetState("master").Return(&DCSState{Status: StatusEnabled}, nil)
+		dcs.EXPECT().DeleteHosts("master")
 
-		opt := NewSyncer(&logger, config, Dcs)
-		err := opt.Sync(cluster)
-		require.NoError(t, err)
+		require.NoError(t, NewSyncer(&logger, cfg, dcs).Sync(cluster))
 	})
 }
 
-//nolint:funlen
 func TestHAClusterOptimization(t *testing.T) {
-	t.Run("Sync works on hosts without optimization", func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		logger := zerolog.Nop()
-
-		config := config.OptimizationConfig{
-			LowReplicationMark:  5 * time.Second,
-			HighReplicationMark: 120 * time.Second,
-		}
-
-		master := NewMockNode(ctrl)
-		master.EXPECT().GetReplicationSettings().
-			Return(mysql.ReplicationSettings{InnodbFlushLogAtTrxCommit: 1, SyncBinlog: 1}, nil).AnyTimes()
-
-		replica1 := NewMockNode(ctrl)
-		replica1.EXPECT().GetReplicationSettings().
-			Return(mysql.ReplicationSettings{InnodbFlushLogAtTrxCommit: 1, SyncBinlog: 1}, nil).AnyTimes()
-
-		cluster := NewMockCluster(ctrl)
-		cluster.EXPECT().GetMaster().
-			Return("master").AnyTimes()
-		cluster.EXPECT().GetNode("master").
-			Return(master).AnyTimes()
-		cluster.EXPECT().GetState("master").
-			Return(
-				nodestate.NodeState{
-					ReplicationSettings: &mysql.ReplicationSettings{
-						InnodbFlushLogAtTrxCommit: 1,
-						SyncBinlog:                1,
-					},
-				}).AnyTimes()
-
-		Dcs := NewMockDCS(ctrl)
-		Dcs.EXPECT().GetHosts().
-			Return([]string{}, nil)
-
-		opt := NewSyncer(&logger, config, Dcs)
-		err := opt.Sync(cluster)
-		require.NoError(t, err)
-	})
-
 	t.Run("Sync on hosts with optimization and without lag disables optimization", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		logger := zerolog.Nop()

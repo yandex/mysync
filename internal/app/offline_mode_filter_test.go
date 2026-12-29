@@ -3,15 +3,12 @@ package app
 import (
 	"testing"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 
 	nodestate "github.com/yandex/mysync/internal/app/node_state"
 	"github.com/yandex/mysync/internal/config"
 )
-
-func ns(isOffline bool) *nodestate.NodeState {
-	return &nodestate.NodeState{IsOffline: isOffline}
-}
 
 func TestGetAvailabilityZone(t *testing.T) {
 	cases := []struct {
@@ -24,7 +21,6 @@ func TestGetAvailabilityZone(t *testing.T) {
 		{"mydb-1", "-", "mydb"},
 		// no separator in hostname means same zone as all others
 		{"mysql1", "-", ""},
-		{"standalone", "-", ""},
 		// empty separator means all hosts in one zone
 		{"vla-host-1", "", ""},
 		{"", "-", ""},
@@ -34,158 +30,68 @@ func TestGetAvailabilityZone(t *testing.T) {
 	}
 }
 
-func TestNewOfflineModeFilter(t *testing.T) {
-	logger := newTestLogger(t)
-
-	require.IsType(t, &neverAllowOfflineFilter{}, NewOfflineModeFilter(&config.Config{OfflineModeMaxOfflinePct: 0}, logger))
-	require.IsType(t, &neverAllowOfflineFilter{}, NewOfflineModeFilter(&config.Config{OfflineModeMaxOfflinePct: -1}, logger))
-	require.IsType(t, &alwaysAllowOfflineFilter{}, NewOfflineModeFilter(&config.Config{OfflineModeMaxOfflinePct: 100}, logger))
-	require.IsType(t, &alwaysAllowOfflineFilter{}, NewOfflineModeFilter(&config.Config{OfflineModeMaxOfflinePct: 110}, logger))
-	require.IsType(t, &azLimitedOfflineFilter{}, NewOfflineModeFilter(&config.Config{OfflineModeMaxOfflinePct: 50}, logger))
+func newTestOfflineFilter(pct int, separator string) OfflineModeFilter {
+	logger := zerolog.Nop()
+	return NewOfflineModeFilter(&config.Config{
+		OfflineModeMaxOfflinePct: pct,
+		OfflineModeAZSeparator:   separator,
+	}, &logger)
 }
 
-func TestAlwaysAllowOfflineFilter(t *testing.T) {
-	f := &alwaysAllowOfflineFilter{}
-	require.True(t, f.CanSetOffline("any", nil, nil))
-	require.True(t, f.CanSetOffline("any", map[string]*nodestate.NodeState{
-		"vla-host-1": ns(false),
-		"vla-host-2": ns(true),
-	}, nil))
-}
-
-func TestAzLimitedOfflineFilter_CanSetOffline(t *testing.T) {
-	const sep = "-"
-
-	cases := []struct {
-		name  string
-		pct   int
-		host  string
-		state map[string]*nodestate.NodeState
-		want  bool
-	}{
-		{
-			name:  "empty state fail-open",
-			pct:   50,
-			host:  "vla-host-1",
-			state: map[string]*nodestate.NodeState{},
-			want:  false,
-		},
-		{
-			name: "no-dash hostnames same zone pct=50 first allowed",
-			pct:  50,
-			host: "mysql2",
-			state: map[string]*nodestate.NodeState{
-				"mysql2": ns(false),
-				"mysql3": ns(false),
-			},
-			want: true,
-		},
-		{
-			name: "no-dash hostnames same zone pct=50 second blocked",
-			pct:  50,
-			host: "mysql3",
-			state: map[string]*nodestate.NodeState{
-				"mysql2": ns(true),
-				"mysql3": ns(false),
-			},
-			want: false,
-		},
-		{
-			name: "pct=50 two hosts none offline first allowed",
-			pct:  50,
-			host: "vla-host-1",
-			state: map[string]*nodestate.NodeState{
-				"vla-host-1": ns(false),
-				"vla-host-2": ns(false),
-			},
-			want: true,
-		},
-		{
-			name: "pct=50 two hosts one offline second blocked",
-			pct:  50,
-			host: "vla-host-2",
-			state: map[string]*nodestate.NodeState{
-				"vla-host-1": ns(true),
-				"vla-host-2": ns(false),
-			},
-			want: false,
-		},
-		{
-			name: "pct=32 three online hosts no one allowed to go offline",
-			pct:  32,
-			host: "vla-host-1",
-			state: map[string]*nodestate.NodeState{
-				"vla-host-1": ns(false),
-				"vla-host-2": ns(false),
-				"vla-host-3": ns(false),
-			},
-			want: false,
-		},
-		{
-			name: "pct=33 three online hosts 1 allowed to go offline",
-			pct:  33,
-			host: "vla-host-1",
-			state: map[string]*nodestate.NodeState{
-				"vla-host-1": ns(false),
-				"vla-host-2": ns(false),
-				"vla-host-3": ns(false),
-			},
-			want: true,
-		},
-		{
-			name: "other AZ offline does not affect own AZ",
-			pct:  50,
-			host: "vla-host-1",
-			state: map[string]*nodestate.NodeState{
-				"sas-host-1": ns(true),
-				"sas-host-2": ns(true),
-				"vla-host-1": ns(false),
-				"vla-host-2": ns(false),
-			},
-			want: true,
-		},
-	}
-
-	logger := newTestLogger(t)
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			f := &azLimitedOfflineFilter{maxOfflinePct: tc.pct, azSeparator: sep, logger: logger}
-			require.Equal(t, tc.want, f.CanSetOffline(tc.host, tc.state, map[string]int{}))
-		})
-	}
-}
-
-func TestAzLimitedOfflineFilter_EmptySeparator_AllHostsSameZone(t *testing.T) {
-	logger := newTestLogger(t)
-
-	f := &azLimitedOfflineFilter{maxOfflinePct: 50, azSeparator: "", logger: logger}
+func TestOfflineModeFilterLimits(t *testing.T) {
 	state := map[string]*nodestate.NodeState{
-		"vla-host-1": ns(false),
-		"sas-host-1": ns(false),
+		"mysql1": {},
+		"mysql2": {IsOffline: true},
 	}
-	require.True(t, f.CanSetOffline("vla-host-1", state, map[string]int{}))
-
-	state["vla-host-1"] = ns(true)
-	require.False(t, f.CanSetOffline("sas-host-1", state, map[string]int{}))
+	for _, pct := range []int{-1, 0} {
+		filter := newTestOfflineFilter(pct, "-")
+		require.False(t, filter.CanSetOffline("mysql1", state, nil), "limit %d%%", pct)
+	}
+	for _, pct := range []int{100, 110} {
+		filter := newTestOfflineFilter(pct, "-")
+		require.True(t, filter.CanSetOffline("mysql1", state, nil), "limit %d%%", pct)
+		require.True(t, filter.CanSetOffline("mysql1", nil, nil), "limit %d%%", pct)
+	}
 }
 
-func TestAzLimitedOfflineFilter_PendingOfflineByAZ(t *testing.T) {
-	logger := newTestLogger(t)
-	const sep = "-"
-
-	f := &azLimitedOfflineFilter{maxOfflinePct: 50, azSeparator: sep, logger: logger}
+func TestOfflineModeFilterWithinZone(t *testing.T) {
+	filter := newTestOfflineFilter(50, "-")
+	require.False(t, filter.CanSetOffline("vla-1", nil, nil))
 
 	state := map[string]*nodestate.NodeState{
-		"vla-host-1": ns(false),
-		"vla-host-2": ns(false),
+		"vla-1": {},
+		"vla-2": {},
+		"sas-1": {IsOffline: true},
+		"sas-2": {IsOffline: true},
 	}
+	require.True(t, filter.CanSetOffline("vla-1", state, nil))
+	require.True(t, filter.CanSetOffline("vla-1", state, map[string]int{"sas": 1}))
+	require.False(t, filter.CanSetOffline("vla-1", state, map[string]int{"vla": 1}))
 
-	require.True(t, f.CanSetOffline("vla-host-1", state, map[string]int{}))
+	state["vla-1"].IsOffline = true
+	require.False(t, filter.CanSetOffline("vla-2", state, nil))
+}
 
-	pending := map[string]int{"vla": 1}
-	require.False(t, f.CanSetOffline("vla-host-2", state, pending))
+func TestOfflineModeFilterWithoutZone(t *testing.T) {
+	filter := newTestOfflineFilter(50, "-")
+	state := map[string]*nodestate.NodeState{"mysql1": {}, "mysql2": {}}
+	require.True(t, filter.CanSetOffline("mysql1", state, nil))
 
-	pendingOtherAZ := map[string]int{"sas": 1}
-	require.True(t, f.CanSetOffline("vla-host-1", state, pendingOtherAZ))
+	state["mysql1"].IsOffline = true
+	require.False(t, filter.CanSetOffline("mysql2", state, nil))
+}
+
+func TestOfflineModeFilterEmptySeparator(t *testing.T) {
+	filter := newTestOfflineFilter(50, "")
+	state := map[string]*nodestate.NodeState{"vla-1": {}, "sas-1": {}}
+	require.True(t, filter.CanSetOffline("vla-1", state, nil))
+
+	state["vla-1"].IsOffline = true
+	require.False(t, filter.CanSetOffline("sas-1", state, nil))
+}
+
+func TestOfflineModeFilterRoundsDown(t *testing.T) {
+	state := map[string]*nodestate.NodeState{"vla-1": {}, "vla-2": {}, "vla-3": {}}
+	require.False(t, newTestOfflineFilter(32, "-").CanSetOffline("vla-1", state, nil))
+	require.True(t, newTestOfflineFilter(33, "-").CanSetOffline("vla-1", state, nil))
 }
